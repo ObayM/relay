@@ -124,7 +124,8 @@ export function setQuery(q: string) {
     return
   }
   search.loading = true
-  timer = setTimeout(() => void run(), DEBOUNCE_MS)
+  // Local search is cheap, so offline there's nothing to batch keystrokes for.
+  timer = setTimeout(() => void run(), offlineNow() ? 0 : DEBOUNCE_MS)
 }
 
 /** Runs the pending search now, or joins the one in flight. */
