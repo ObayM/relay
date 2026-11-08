@@ -244,3 +244,20 @@ fn flag_ops_and_delete_forever() {
     let args: String = db.state().query_row("SELECT args_json FROM pending_ops WHERE op_id = 'd1'", [], |r| r.get(0)).unwrap();
     assert!(args.contains(&format!("[{inbox},1]")) && args.contains(&format!("[{inbox},2]")), "{args}");
 }
+
+#[test]
+fn state_backup_keeps_14() {
+    let dir = std::env::temp_dir().join(format!("relay-backup-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for d in 1..=20 {
+        std::fs::write(dir.join(format!("state-200001{d:02}.db")), b"").unwrap();
+    }
+    let db = Db::memory().unwrap();
+    super::backup_state(&db, &dir).unwrap();
+    let mut names: Vec<String> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    names.sort();
+    assert_eq!(names.len(), 14);
+    assert!(names.last().unwrap() > &"state-20000120.db".to_string());
+    assert_eq!(names[0], "state-20000108.db");
+    std::fs::remove_dir_all(&dir).unwrap();
+}

@@ -97,6 +97,36 @@ fn migrate(conn: &Connection, migrations: &[&str]) -> Result<()> {
     Ok(())
 }
 
+/// PLAN 11.7: `VACUUM INTO` a dated copy of state.db once a day, keeping the newest 14.
+pub async fn backup_loop(db: Db, dir: std::path::PathBuf) {
+    loop {
+        if let Err(e) = backup_state(&db, &dir) {
+            tracing::warn!(error = format!("{e:#}"), "state.db backup failed");
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
+    }
+}
+
+fn backup_state(db: &Db, dir: &Path) -> Result<()> {
+    std::fs::create_dir_all(dir)?;
+    let name = format!("state-{}.db", jiff::Timestamp::now().strftime("%Y%m%d"));
+    let path = dir.join(&name);
+    if path.exists() {
+        return Ok(());
+    }
+    db.state().execute("VACUUM INTO ?", [path.to_string_lossy()])?;
+    let mut old: Vec<_> = std::fs::read_dir(dir)?
+        .filter_map(|e| e.ok().map(|e| e.file_name().to_string_lossy().into_owned()))
+        .filter(|n| n.starts_with("state-") && n.ends_with(".db"))
+        .collect();
+    old.sort();
+    for n in old.iter().rev().skip(14) {
+        std::fs::remove_file(dir.join(n))?;
+    }
+    tracing::info!(file = name, "state.db backed up");
+    Ok(())
+}
+
 pub fn random_bytes(len: usize) -> Result<Vec<u8>> {
     let mut v = vec![0u8; len];
     std::fs::File::open("/dev/urandom")?.read_exact(&mut v)?;

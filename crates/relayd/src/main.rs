@@ -28,6 +28,7 @@ async fn main() -> anyhow::Result<()> {
     }
     tracing::info!(listen = %cfg.server.listen, "starting relayd");
 
+    tokio::spawn(db::backup_loop(db.clone(), cfg.storage.data_dir.join("backups")));
     let proxy_key = db.secret("proxy_hmac", 32)?;
     let engine = imap::start(cfg.clone(), db.clone(), proxy_key.clone());
     let images = proxy::ImageCache::new(cfg.storage.data_dir.join("images"), cfg.storage.image_cache_mb * 1024 * 1024)?;

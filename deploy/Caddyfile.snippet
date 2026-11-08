@@ -27,6 +27,10 @@ mail.obayy.dev {
 
 	@private path /api/* /proxy/*
 	handle @private {
+		request_header -Remote-User
+		request_header -Remote-Groups
+		request_header -Remote-Email
+		request_header -Remote-Name
 		forward_auth 127.0.0.1:9091 {
 			uri /authelia/api/authz/forward-auth
 			copy_headers Remote-User Remote-Groups Remote-Email Remote-Name
