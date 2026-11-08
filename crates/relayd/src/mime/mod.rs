@@ -2,11 +2,13 @@
 #![allow(dead_code, unused_imports)]
 
 mod css;
+mod decode;
 mod headers;
 mod parse;
 mod sanitize;
 mod snippet;
 
+pub use decode::decode_transfer;
 pub use headers::{Addr, Headers, parse_headers, subject_norm};
 pub use parse::{Part, Parsed, parse};
 pub use sanitize::{SanitizeCtx, sanitize};
