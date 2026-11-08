@@ -305,6 +305,7 @@ fn snooze_wakes_bumps_and_unsnoozes_on_reply() {
     snooze("s3", now + 60_000).unwrap();
     let archive = store::upsert_folder(&db.mail(), "Archive", "Archive", Some("archive"), Some("/"), true).unwrap();
     crate::ops::apply(&db, &action("a1", "archive", t, Some(snoozed))).unwrap();
+    assert_eq!(count(&c(), "SELECT count(*) FROM threads WHERE snooze_until IS NULL"), 1);
     assert_eq!(crate::ops::wake_snoozes(&db, now + 61_000).unwrap(), 0);
     assert_eq!(count(&c(), &format!("SELECT count(*) FROM messages WHERE folder_id = {archive}")), 2);
     assert_eq!(count(&c(), "SELECT count(*) FROM threads WHERE snooze_until IS NULL"), 1);

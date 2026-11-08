@@ -52,6 +52,8 @@ function fromThread(t: Thread, hit: SearchHit): FoundRow {
     attach: t.has_attachments,
     date: t.last_date ?? t.first_date ?? hit.date,
     home: newest?.folder_id ?? null,
+    snoozeUntil: t.snooze_until ?? null,
+    badge: t.badge ?? null,
   }
 }
 

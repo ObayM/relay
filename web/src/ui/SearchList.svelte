@@ -12,12 +12,14 @@
     me,
     onOpen,
     onClose,
+    onSnooze,
   }: {
     openId: number | null
     compact: boolean
     me: string
     onOpen: (id: number) => void
     onClose: () => void
+    onSnooze: (ids: number[]) => void
   } = $props()
 
   let viewport: HTMLDivElement
@@ -129,9 +131,10 @@
   }
 
   // Search rows come from any folder, so move ops need each thread's own source folder.
-  export function act(op: string, o: { ids?: number[]; folderId?: number; name?: string } = {}) {
+  export function act(op: string, o: { ids?: number[]; folderId?: number; name?: string; until?: number } = {}) {
     const ids = o.ids ?? targetIds()
     if (!ids.length) return
+    if (op === 'snooze' && o.until == null) return onSnooze(ids)
     const byHome = new Map<number | null, number[]>()
     for (const id of ids) {
       const home = rows.find((r) => r.row.id === id)?.row.home ?? null
@@ -144,7 +147,7 @@
       if (!o.ids) selected = new Set()
     }
     for (const [home, group] of byHome) {
-      const req = { op, thread_ids: group, folder_id: home, args: o.folderId != null ? { folder_id: o.folderId } : {} }
+      const req = { op, thread_ids: group, folder_id: home, args: { ...(o.folderId != null && { folder_id: o.folderId }), ...(o.until != null && { until: o.until }) } }
       void perform(req, describe(op, ids.length, o.name)).then((ok) => {
         if (!ok) void refreshRows()
       })

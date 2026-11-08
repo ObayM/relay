@@ -81,6 +81,8 @@ const found = (id: number): FoundRow => ({
   attach: false,
   date: 1,
   home: 7,
+  snoozeUntil: null,
+  badge: null,
 })
 
 const results = (over: Partial<SearchResults>): SearchResults => ({ hits: [], threads: [], took_ms: 1, ignored: [], ...over })

@@ -107,7 +107,7 @@
     }
     view = v
     if (!v) return
-    if (fresh && v.messages.some((m) => !(m.flags & flags.SEEN))) void perform({ op: 'read', thread_ids: [id] }, '', true)
+    if (fresh && (v.thread.badge || v.messages.some((m) => !(m.flags & flags.SEEN)))) void perform({ op: 'read', thread_ids: [id] }, '', true)
     const last = v.messages[v.messages.length - 1]
     const next = new Set(expanded)
     for (const m of v.messages) {

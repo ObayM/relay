@@ -1,4 +1,4 @@
-export const MOVE_OPS = new Set(['archive', 'trash', 'spam', 'not_spam', 'move', 'delete_forever'])
+export const MOVE_OPS = new Set(['archive', 'trash', 'spam', 'not_spam', 'move', 'delete_forever', 'snooze', 'unsnooze'])
 
 export function describe(op: string, n: number, folder?: string): string {
   const many = n > 1
@@ -20,6 +20,10 @@ export function describe(op: string, n: number, folder?: string): string {
       return many ? `Starred ${things}` : 'Starred'
     case 'unstar':
       return many ? `Unstarred ${things}` : 'Unstarred'
+    case 'snooze':
+      return many ? `Snoozed ${things} until ${folder}` : `Snoozed until ${folder}`
+    case 'unsnooze':
+      return many ? `Moved ${things} to Inbox` : 'Moved to Inbox'
     case 'read':
       return many ? `Marked ${things} as read` : 'Marked as read'
     default:

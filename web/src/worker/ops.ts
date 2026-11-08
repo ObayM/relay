@@ -3,7 +3,7 @@ import type { ActRequest, Invalidation } from '../lib/types'
 import { Inv } from './inv'
 import type { MailDb, Row } from './mail'
 
-const MOVE_ROLES: Record<string, string> = { archive: 'archive', trash: 'trash', spam: 'spam', not_spam: 'inbox' }
+const MOVE_ROLES: Record<string, string> = { archive: 'archive', trash: 'trash', spam: 'spam', not_spam: 'inbox', snooze: 'snoozed', unsnooze: 'inbox' }
 const FLAG_OPS: Record<string, [set: number, clear: number]> = {
   read: [flags.SEEN, 0],
   unread: [0, flags.SEEN],
@@ -30,6 +30,8 @@ export interface Effect {
   threads: number[]
   folders: number[]
   del?: { messages: Row[]; threads: Row[] }
+  until?: number
+  badges?: [thread: number, badge: string][]
 }
 
 export interface Acted {
@@ -46,13 +48,15 @@ function targets(mail: MailDb, req: ActRequest): Target[] {
   const op = req.op
   const inFolder = isMove(op) || op === 'delete_forever'
   const found = new Map<number, Row>()
+  // Unsnooze always takes the thread out of Snoozed, whatever folder the user is looking at.
+  const folder = op === 'unsnooze' ? ((mail.one("select id from folders where role = 'snoozed'")?.id as number | undefined) ?? null) : req.folder_id
   for (const t of req.thread_ids ?? []) {
     let rows: Row[]
     if (op === 'star') rows = mail.all(`select ${COLS} from messages where thread_id = ? order by date desc, id desc limit 1`, [t])
     else if (op === 'unstar') rows = mail.all(`select ${COLS} from messages where thread_id = ? and flags & 2 != 0`, [t])
     else if (inFolder) {
-      if (req.folder_id == null) throw new Error(`folder_id is required to ${op} threads`)
-      rows = mail.all(`select ${COLS} from messages where thread_id = ? and folder_id = ?`, [t, req.folder_id])
+      if (folder == null) throw new Error(`folder_id is required to ${op} threads`)
+      rows = mail.all(`select ${COLS} from messages where thread_id = ? and folder_id = ?`, [t, folder])
     } else rows = mail.all(`select ${COLS} from messages where thread_id = ?`, [t])
     for (const r of rows) found.set(r.id as number, r)
   }
@@ -81,7 +85,7 @@ export function inverseOps(op: string, eff: Effect): ActRequest[] {
     for (const [id, from] of eff.prev) byFolder.set(from, [...(byFolder.get(from) ?? []), id])
     return [...byFolder].map(([from, ids]) => ({ op: 'move', message_ids: ids, folder_id: eff.folder, args: { folder_id: from } }))
   }
-  return OPPOSITE[op] ? [{ op: OPPOSITE[op], message_ids: eff.ids }] : []
+  return OPPOSITE[op] && eff.ids.length ? [{ op: OPPOSITE[op], message_ids: eff.ids }] : []
 }
 
 export function act(mail: MailDb, input: ActRequest, opId: string = crypto.randomUUID()): Acted | null {
@@ -92,6 +96,10 @@ export function act(mail: MailDb, input: ActRequest, opId: string = crypto.rando
   const eff: Effect = { ids: [], folder: null, set: 0, clear: 0, prev: [], threads: [], folders: [] }
   const prev = (r: Target): [number, number, number] => [r.id, r.folder, r.flags]
 
+  if (op === 'snooze') {
+    if (!req.args?.until || req.args.until <= Date.now()) throw new Error('snooze needs a wake time in the future')
+    eff.until = req.args.until
+  }
   if (isMove(op)) {
     const target =
       op === 'move' ? req.args?.folder_id : (mail.one('select id from folders where role = ?', [MOVE_ROLES[op]])?.id as number | undefined)
@@ -102,6 +110,11 @@ export function act(mail: MailDb, input: ActRequest, opId: string = crypto.rando
   } else if (op in FLAG_OPS) {
     ;[eff.set, eff.clear] = FLAG_OPS[op]
     for (const r of rows) if (((r.flags | eff.set) & ~eff.clear) !== r.flags) eff.prev.push(prev(r))
+    if (op === 'read') {
+      eff.badges = (req.thread_ids ?? [])
+        .map((t) => [t, mail.one('select badge from threads where id = ?', [t])?.badge] as [number, unknown])
+        .filter((b): b is [number, string] => typeof b[1] === 'string')
+    }
   } else if (op === 'delete_forever') {
     for (const r of rows) {
       const role = mail.one('select role from folders where id = ?', [r.folder])?.role
@@ -111,11 +124,13 @@ export function act(mail: MailDb, input: ActRequest, opId: string = crypto.rando
   } else {
     throw new Error(`unknown op ${op}`)
   }
-  if (!eff.prev.length) return null
+  if (!eff.prev.length && !eff.badges?.length) return null
 
   eff.ids = eff.prev.map((p) => p[0])
   const changed = new Set(eff.ids)
-  eff.threads = [...new Set(rows.filter((r) => changed.has(r.id) && r.thread != null).map((r) => r.thread!))]
+  eff.threads = [
+    ...new Set([...rows.filter((r) => changed.has(r.id) && r.thread != null).map((r) => r.thread!), ...(eff.badges ?? []).map((b) => b[0])]),
+  ]
   eff.folders = [...new Set([...eff.folders, ...eff.prev.map((p) => p[1])])]
   if (op === 'delete_forever') {
     const marks = (n: number) => Array(n).fill('?').join(', ')
@@ -131,7 +146,7 @@ export function act(mail: MailDb, input: ActRequest, opId: string = crypto.rando
     thread_ids: req.thread_ids ?? [],
     message_ids: req.message_ids ?? [],
     folder_id: req.folder_id ?? null,
-    args: { folder_id: req.args?.folder_id ?? null },
+    args: { folder_id: req.args?.folder_id ?? null, ...(req.args?.until != null && { until: req.args.until }) },
   }
   const inv = new Inv()
   mail.db.transaction(() => {
@@ -150,6 +165,8 @@ export function act(mail: MailDb, input: ActRequest, opId: string = crypto.rando
 }
 
 function applyEffect(mail: MailDb, eff: Effect) {
+  if (eff.until != null) for (const t of eff.threads) mail.run('update threads set snooze_until = ? where id = ?', [eff.until, t])
+  for (const [t] of eff.badges ?? []) mail.run('update threads set badge = null where id = ?', [t])
   for (const id of eff.ids) {
     if (eff.del) {
       mail.run('delete from messages where id = ?', [id])
@@ -194,9 +211,14 @@ function recompute(mail: MailDb, threads: Iterable<number>, folders: Iterable<nu
       t,
     ])
     mail.run(
+      `update threads set snooze_until = null where id = ?1 and snooze_until is not null
+       and not exists (select 1 from messages where thread_id = ?1 and folder_id = (select id from folders where role = 'snoozed'))`,
+      [t],
+    )
+    mail.run(
       `insert into thread_folders(thread_id, folder_id, sort_date, count, unread)
-       select thread_id, folder_id, coalesce(max(date), 0), count(*), sum(flags & 1 = 0) from messages
-       where thread_id = ? group by folder_id`,
+       select thread_id, folder_id, max(coalesce(max(date), 0), coalesce((select bumped_at from threads where id = ?1), 0)), count(*), sum(flags & 1 = 0)
+       from messages where thread_id = ?1 group by folder_id`,
       [t],
     )
   }
@@ -231,6 +253,7 @@ export function rollback(mail: MailDb, opId: string): Invalidation {
     mail.run('delete from pending_ops where op_id = ?', [opId])
     const eff = JSON.parse(r.effect as string) as Effect
     for (const t of eff.del?.threads ?? []) insertRow(mail, 'threads', t)
+    for (const [t, badge] of eff.badges ?? []) mail.run('update threads set badge = ? where id = ?', [badge, t])
     for (const m of eff.del?.messages ?? []) insertRow(mail, 'messages', m)
     for (const [id, folder, fl] of eff.prev) {
       mail.run(

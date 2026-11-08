@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AlarmClock from '@lucide/svelte/icons/alarm-clock'
   import Archive from '@lucide/svelte/icons/archive'
   import Mail from '@lucide/svelte/icons/mail'
   import MailOpen from '@lucide/svelte/icons/mail-open'
@@ -6,6 +7,7 @@
   import Star from '@lucide/svelte/icons/star'
   import Trash from '@lucide/svelte/icons/trash'
   import { formatListDate } from '../lib/dates'
+  import { formatWake } from '../lib/snooze'
   import { segments, type HitText } from '../lib/searchview'
   import { senderSummary } from '../lib/senders'
   import type { ThreadRow } from '../lib/types'
@@ -48,6 +50,8 @@
   } = $props()
 
   const parts = $derived(hit ? segments(hit.text, hit.marks) : null)
+  const when = $derived(!row ? '' : row.snoozeUntil ? formatWake(row.snoozeUntil, now) : row.date ? formatListDate(row.date, now) : '')
+  const badge = $derived(row?.badge === 'snoozed' ? 'Snoozed' : row?.badge === 'no_reply' ? 'No reply yet' : null)
 
   let timer: ReturnType<typeof setTimeout> | undefined
   let press: ReturnType<typeof setTimeout> | undefined
@@ -101,7 +105,7 @@
 
   function up() {
     const go = dragging && Math.abs(dx) >= SWIPE_AT
-    const op = dx > 0 ? 'archive' : 'trash'
+    const op = dx > 0 ? 'archive' : 'snooze'
     if (dragging) swallow = true
     reset()
     if (go) onact(op)
@@ -130,7 +134,7 @@
 <div class="cell" style="transform: translateY({top}px); height: {height}px">
   {#if dx !== 0}
     <div class="under" class:archive={dx > 0}>
-      {#if dx > 0}<Archive size={20} strokeWidth={1.5} />{:else}<span class="grow"></span><Trash size={20} strokeWidth={1.5} />{/if}
+      {#if dx > 0}<Archive size={20} strokeWidth={1.5} />{:else}<span class="grow"></span><AlarmClock size={20} strokeWidth={1.5} />{/if}
     </div>
   {/if}
   <!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -164,24 +168,25 @@
         <div class="two">
           <div class="l1">
             <span class="from">{senderSummary(row.participants, row.count, me)}</span>
-            <span class="date">{row.date ? formatListDate(row.date, now) : ''}</span>
+            <span class="date" class:wake={row.snoozeUntil}>{when}</span>
           </div>
           <div class="l2">
-            <span class="text"><span class="subj">{row.subject || '(no subject)'}</span><span class="snip">{' · '}{@render snippet(row.snippet)}</span></span>
+            <span class="text">{#if badge}<span class="badge">{badge}</span>{/if}<span class="subj">{row.subject || '(no subject)'}</span><span class="snip">{' · '}{@render snippet(row.snippet)}</span></span>
             {#if row.attach}<Paperclip size={14} strokeWidth={1.5} />{/if}
             {#if row.starred}<Star size={14} strokeWidth={1.5} class="star" />{/if}
           </div>
         </div>
       {:else}
         <span class="from">{senderSummary(row.participants, row.count, me)}</span>
-        <span class="text"><span class="subj">{row.subject || '(no subject)'}</span><span class="snip">{' · '}{@render snippet(row.snippet)}</span></span>
+        <span class="text">{#if badge}<span class="badge">{badge}</span>{/if}<span class="subj">{row.subject || '(no subject)'}</span><span class="snip">{' · '}{@render snippet(row.snippet)}</span></span>
         {#if row.attach}<Paperclip size={16} strokeWidth={1.5} />{/if}
         {#if row.starred}<Star size={16} strokeWidth={1.5} class="star" />{/if}
-        <span class="date">{row.date ? formatListDate(row.date, now) : ''}</span>
+        <span class="date" class:wake={row.snoozeUntil}>{when}</span>
         {#if hover}
         <span class="acts">
           <button aria-label="Archive" title="Archive (e)" onclick={(e) => act(e, 'archive')}><Archive size={16} strokeWidth={1.5} /></button>
           <button aria-label="Trash" title="Trash (#)" onclick={(e) => act(e, 'trash')}><Trash size={16} strokeWidth={1.5} /></button>
+          <button aria-label="Snooze" title="Snooze (b)" onclick={(e) => act(e, 'snooze')}><AlarmClock size={16} strokeWidth={1.5} /></button>
           <button
             aria-label={row.starred ? 'Unstar' : 'Star'}
             title="Star (s)"
@@ -218,7 +223,7 @@
     display: flex;
     align-items: center;
     padding: 0 20px;
-    background: var(--danger);
+    background: var(--star);
     color: #fff;
   }
   .under.archive {
@@ -226,6 +231,18 @@
   }
   .grow {
     flex: 1;
+  }
+  .badge {
+    margin-right: 6px;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: var(--hover);
+    color: var(--text-2);
+    font-size: 12px;
+    font-weight: 500;
+  }
+  .date.wake {
+    color: var(--star);
   }
   .row {
     position: absolute;

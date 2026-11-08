@@ -23,6 +23,8 @@ export function threadRow(r: Row): ThreadRow {
     starred: r.starred === 1,
     attach: r.has_attachments === 1,
     date: r.sort_date as number,
+    snoozeUntil: (r.snooze_until as number | null) ?? null,
+    badge: (r.badge as string | null) ?? null,
   }
 }
 
@@ -164,7 +166,7 @@ export class MailDb {
     }
     this.run(
       `insert or replace into threads(id, subject, snippet, first_date, last_date, participants, message_count,
-         unread_count, starred, has_attachments) values(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         unread_count, starred, has_attachments, snooze_until, bumped_at, badge) values(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         t.id,
         t.subject,
@@ -176,6 +178,9 @@ export class MailDb {
         t.unread_count,
         t.starred ? 1 : 0,
         t.has_attachments ? 1 : 0,
+        t.snooze_until ?? null,
+        t.bumped_at ?? null,
+        t.badge ?? null,
       ],
     )
     for (const f of t.folders) {
@@ -368,7 +373,8 @@ export class MailDb {
 
   threads(folder: number, offset: number, limit: number): ThreadRow[] {
     return this.all(
-      `select t.id, t.subject, t.snippet, t.participants, t.message_count, t.starred, t.has_attachments, s.sort_date, s.unread
+      `select t.id, t.subject, t.snippet, t.participants, t.message_count, t.starred, t.has_attachments, t.snooze_until, t.badge,
+         s.sort_date, s.unread
        from (select thread_id, sort_date, unread from thread_folders where folder_id = ?1
              order by sort_date desc, thread_id desc limit ?2 offset ?3) s
        join threads t on t.id = s.thread_id
@@ -433,6 +439,9 @@ export class MailDb {
       starred: t.starred === 1,
       has_attachments: t.has_attachments === 1,
       folders: folders as unknown as Thread['folders'],
+      snooze_until: t.snooze_until as number | null,
+      bumped_at: t.bumped_at as number | null,
+      badge: t.badge as string | null,
     }
     const messages = this.all('select header from messages where thread_id = ? order by date, id', [id]).map(
       (r) => JSON.parse(r.header as string) as MessageHeader,

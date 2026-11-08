@@ -48,7 +48,9 @@
       <li>
         <button class="item" class:active={f.id === active} onclick={() => onSelect(f.id)}>
           <span class="name">{(f.role && LABELS[f.role]) || f.name}</span>
-          {#if f.unread > 0}<span class="count">{f.unread}</span>{/if}
+          {#if f.role === 'snoozed'}
+            {#if f.total > 0}<span class="count">{f.total}</span>{/if}
+          {:else if f.unread > 0}<span class="count">{f.unread}</span>{/if}
         </button>
       </li>
       {#if f.role === scheduledAfter}

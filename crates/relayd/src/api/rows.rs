@@ -26,9 +26,9 @@ pub fn folder(conn: &Connection, id: i64) -> Result<Option<Folder>> {
 
 const THREAD_COLS: &str = "t.id, t.subject, t.first_date, t.last_date, t.participants_json, t.message_count,
     t.unread_count, t.starred, t.has_attachments,
-    (SELECT snippet FROM messages m WHERE m.thread_id = t.id ORDER BY m.date DESC LIMIT 1), t.snooze_until, t.badge";
+    (SELECT snippet FROM messages m WHERE m.thread_id = t.id ORDER BY m.date DESC LIMIT 1), t.snooze_until, t.badge, t.bumped_at";
 /// Index of the first column a query adds after THREAD_COLS.
-const AFTER_THREAD: usize = 12;
+const AFTER_THREAD: usize = 13;
 
 fn thread_row(r: &Row) -> rusqlite::Result<Thread> {
     Ok(Thread {
@@ -45,6 +45,7 @@ fn thread_row(r: &Row) -> rusqlite::Result<Thread> {
         folders: vec![],
         snooze_until: r.get(10)?,
         badge: r.get(11)?,
+        bumped_at: r.get(12)?,
     })
 }
 

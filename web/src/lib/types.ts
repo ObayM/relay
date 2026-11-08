@@ -16,6 +16,8 @@ export interface ThreadRow {
   starred: boolean
   attach: boolean
   date: number
+  snoozeUntil: number | null
+  badge: string | null
 }
 
 /** A thread row outside a folder list; `home` is the folder holding its newest messages (the source of move ops). */
@@ -59,7 +61,7 @@ export interface ActRequest {
   thread_ids?: number[]
   message_ids?: number[]
   folder_id?: number | null
-  args?: { folder_id?: number | null }
+  args?: { folder_id?: number | null; until?: number | null }
 }
 
 export interface ActResult {

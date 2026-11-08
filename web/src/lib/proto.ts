@@ -31,6 +31,9 @@ export interface Thread {
   starred: boolean
   has_attachments: boolean
   folders: ThreadFolder[]
+  snooze_until?: number | null
+  bumped_at?: number | null
+  badge?: string | null
 }
 
 export interface SearchHit {

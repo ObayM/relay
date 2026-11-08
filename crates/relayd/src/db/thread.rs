@@ -191,6 +191,12 @@ pub fn recompute(conn: &Connection, threads: impl IntoIterator<Item = i64>) -> R
             attach,
             t
         ])?;
+        // Anything that takes the thread out of Snoozed (undo, archive from the Snoozed list) ends the snooze.
+        conn.prepare_cached(
+            "UPDATE threads SET snooze_until = NULL WHERE id = ?1 AND snooze_until IS NOT NULL
+             AND NOT EXISTS (SELECT 1 FROM messages WHERE thread_id = ?1 AND folder_id = (SELECT id FROM folders WHERE role = 'snoozed'))",
+        )?
+        .execute([t])?;
         conn.prepare_cached(
             "INSERT INTO thread_folders(thread_id, folder_id, sort_date, count, unread)
              SELECT thread_id, folder_id, MAX(MAX(date), COALESCE((SELECT bumped_at FROM threads WHERE id = ?1), 0)), COUNT(*), SUM(flags & 1 = 0)

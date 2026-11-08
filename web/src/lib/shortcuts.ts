@@ -37,7 +37,7 @@ export const SHORTCUTS = [
   { id: 'reply_all', label: 'Reply all', group: 'Act on threads', keys: ['a'], needs: 'thread', palette: true },
   { id: 'forward', label: 'Forward', group: 'Act on threads', keys: ['f'], needs: 'thread', palette: true },
   { id: 'undo', label: 'Undo last action', group: 'Act on threads', keys: ['z'], palette: true },
-  { id: 'snooze', label: 'Snooze', group: 'Act on threads', keys: ['b'], soon: true },
+  { id: 'snooze', label: 'Snooze', group: 'Act on threads', keys: ['b'], needs: 'target', palette: true },
 
   { id: 'select', label: 'Select row', group: 'Select', keys: ['x'] },
   { id: 'extend', label: 'Extend selection to here', group: 'Select', keys: ['Shift+X'] },
@@ -47,7 +47,7 @@ export const SHORTCUTS = [
 
   { id: 'go_inbox', label: 'Go to Inbox', group: 'Go to', keys: ['g i'] },
   { id: 'go_starred', label: 'Go to Starred', group: 'Go to', keys: ['g s'], soon: true },
-  { id: 'go_snoozed', label: 'Go to Snoozed', group: 'Go to', keys: ['g z'], soon: true },
+  { id: 'go_snoozed', label: 'Go to Snoozed', group: 'Go to', keys: ['g z'] },
   { id: 'go_scheduled', label: 'Go to Scheduled', group: 'Go to', keys: ['g l'] },
   { id: 'go_drafts', label: 'Go to Drafts', group: 'Go to', keys: ['g d'] },
   { id: 'go_sent', label: 'Go to Sent', group: 'Go to', keys: ['g t'] },

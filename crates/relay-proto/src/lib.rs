@@ -74,6 +74,9 @@ pub struct Thread {
     pub folders: Vec<ThreadFolder>,
     #[serde(default)]
     pub snooze_until: Option<i64>,
+    /// Set when a snooze or follow-up put the thread back on top; folder sort dates are at least this.
+    #[serde(default)]
+    pub bumped_at: Option<i64>,
     /// Why the thread was put back on top: "snoozed" (woke up) or "no_reply" (follow-up due). Cleared on read.
     #[serde(default)]
     pub badge: Option<String>,

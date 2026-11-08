@@ -36,7 +36,7 @@ export interface LocalQuery {
 const ESC = "escape '\\'"
 const like = (term: string) => `%${term.replace(/[\\%_]/g, '\\$&')}%`
 
-const SELECT = `select t.id, t.subject, t.snippet, t.participants, t.message_count, t.starred, t.has_attachments,
+const SELECT = `select t.id, t.subject, t.snippet, t.participants, t.message_count, t.starred, t.has_attachments, t.snooze_until, t.badge,
   t.unread_count as unread, coalesce(t.last_date, t.first_date, 0) as sort_date,
   (select tf.folder_id from thread_folders tf where tf.thread_id = t.id order by tf.sort_date desc limit 1) as home
   from threads t`

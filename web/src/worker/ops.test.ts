@@ -397,7 +397,7 @@ describe('schema migration', () => {
       create table pending_ops(op_id text primary key, seq integer not null, op text not null, payload text not null, created_at integer not null);
       insert into meta values('cursor', '5')`)
     migrate(db)
-    expect(db.selectValue('pragma user_version')).toBe(4)
+    expect(db.selectValue('pragma user_version')).toBe(5)
     expect(db.selectValue("select value from meta where key = 'cursor'")).toBe('5')
     expect(db.selectValue("select value from meta where key = 'fts_backfill'")).toBe('0')
     db.exec("insert into pending_ops(op_id, op, request, effect, status, created_at) values('a', 'read', '{}', '{}', 'queued', 1)")
@@ -410,9 +410,49 @@ describe('schema migration', () => {
     migrate(db)
     db.exec("pragma user_version = 2; drop table drafts; drop table send_queue; insert into meta values('cursor', '7')")
     migrate(db)
-    expect(db.selectValue('pragma user_version')).toBe(4)
+    expect(db.selectValue('pragma user_version')).toBe(5)
     expect(db.selectValue("select value from meta where key = 'cursor'")).toBe('7')
     db.exec("insert into send_queue(draft_id, request, created_at) values('d', '{}', 1)")
     db.close()
+  })
+})
+
+describe('snooze', () => {
+  const SNOOZED = 5
+  const until = Date.now() + DAY
+  const snoozeState = (t: number) => mail.db.selectObject('select snooze_until, badge from threads where id = ?', [t])
+  beforeEach(() => {
+    mail.db.exec(`insert into folders(id, path, name, role, total, unread) values(${SNOOZED}, 'Snoozed', 'Snoozed', 'snoozed', 0, 0)`)
+  })
+
+  it('moves the folder messages to Snoozed with a wake time, and undoes cleanly', () => {
+    expect(() => mail.act({ op: 'snooze', thread_ids: [1], folder_id: INBOX })).toThrow(/wake time/)
+    const r = mail.act({ op: 'snooze', thread_ids: [1], folder_id: INBOX, args: { until } })!
+    expect(msgs([10, 11, 12]).map((m: any) => m.folder_id)).toEqual([SNOOZED, SNOOZED, ARCHIVE])
+    expect(snoozeState(1)).toEqual({ snooze_until: until, badge: null })
+    expect(mail.threads(SNOOZED, 0, 10)).toEqual([expect.objectContaining({ id: 1, snoozeUntil: until })])
+    expect(JSON.parse(mail.nextOp()!.request).args).toEqual({ folder_id: null, until })
+    mail.rollback(r.opId)
+    expect(msgs([10, 11]).map((m: any) => m.folder_id)).toEqual([INBOX, INBOX])
+    expect(snoozeState(1)).toEqual({ snooze_until: null, badge: null })
+  })
+
+  it('unsnooze pulls the thread out of Snoozed from any view', () => {
+    mail.act({ op: 'snooze', thread_ids: [1], folder_id: INBOX, args: { until } })
+    mail.act({ op: 'unsnooze', thread_ids: [1], folder_id: ARCHIVE })
+    expect(msgs([10, 11]).map((m: any) => m.folder_id)).toEqual([INBOX, INBOX])
+    expect(snoozeState(1)).toEqual({ snooze_until: null, badge: null })
+  })
+
+  it('a woken thread keeps its bumped sort date and loses the badge on read', () => {
+    mail.db.exec(`update threads set badge = 'snoozed', bumped_at = ${now + 5} where id = 1`)
+    mail.act({ op: 'star', thread_ids: [1] })
+    expect(tf(1).find((f) => f.folder_id === INBOX)?.sort_date).toBe(now + 5)
+    const r = mail.act({ op: 'read', thread_ids: [2] })
+    expect(r).toBeNull()
+    const read = mail.act({ op: 'read', thread_ids: [1] })!
+    expect(snoozeState(1)).toEqual({ snooze_until: null, badge: null })
+    mail.rollback(read.opId)
+    expect(snoozeState(1)).toEqual({ snooze_until: null, badge: 'snoozed' })
   })
 })

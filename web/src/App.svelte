@@ -16,6 +16,7 @@
   import { navigate, route } from './lib/router.svelte'
   import { clearSearch, initSearch, rememberQuery, search, setQuery } from './lib/search.svelte'
   import { createMatcher, type ShortcutId } from './lib/shortcuts'
+  import { formatWake } from './lib/snooze'
   import { redirectToLogin, store } from './lib/store'
   import type { FolderRow, SyncStatus } from './lib/types'
   import { showToast, toast, undo } from './lib/undo.svelte'
@@ -26,6 +27,7 @@
   import ScheduledList from './ui/ScheduledList.svelte'
   import SearchBar from './ui/SearchBar.svelte'
   import SearchList from './ui/SearchList.svelte'
+  import SnoozePicker from './ui/SnoozePicker.svelte'
   import Sidebar from './ui/Sidebar.svelte'
   import ThreadList from './ui/ThreadList.svelte'
   import Toast from './ui/Toast.svelte'
@@ -47,6 +49,7 @@
   let reader: Reader | undefined = $state()
   let content: HTMLElement | undefined = $state()
   let moveIds = $state<number[] | null>(null)
+  let snoozeIds = $state<number[] | null>(null)
   let deleteIds = $state<number[] | null>(null)
   let gotoOpen = $state(false)
   let sheetOpen = $state(false)
@@ -172,6 +175,10 @@
     if (ids.length) moveIds = ids
   }
 
+  function askSnooze(ids = cur?.targetIds() ?? []) {
+    if (ids.length) snoozeIds = ids
+  }
+
   function askTrash() {
     if (searching || folderRole !== 'trash') return cur?.act('trash')
     const ids = cur?.targetIds() ?? []
@@ -234,6 +241,7 @@
     read: () => cur?.act('read'),
     unread: () => cur?.act('unread'),
     move: () => askMove(),
+    snooze: () => askSnooze(),
     reply: () => replyTo('reply'),
     reply_all: () => replyTo('reply_all'),
     forward: () => replyTo('forward'),
@@ -245,6 +253,7 @@
     select_unread: () => void cur?.selectAll(true),
     go_inbox: () => (inboxId == null ? false : goTo(inboxId)),
     go_scheduled: () => goScheduled(),
+    go_snoozed: () => goRole('snoozed'),
     go_drafts: () => goRole('drafts'),
     go_sent: () => goRole('sent'),
     go_archive: () => goRole('archive'),
@@ -260,7 +269,7 @@
 
   function onKey(e: KeyboardEvent) {
     const t = e.target as HTMLElement
-    const overlay = moveIds || deleteIds || gotoOpen || sheetOpen
+    const overlay = moveIds || snoozeIds || deleteIds || gotoOpen || sheetOpen
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.key === 'k' || e.key === 'p')) {
       // In the composer body Ctrl+K inserts a link.
       if (overlay || e.defaultPrevented || t.closest('[contenteditable="true"]')) return
@@ -360,11 +369,12 @@
             empty={route.folder === 'inbox' ? 'All done.' : 'Nothing here.'}
             onOpen={openThread}
             onClose={closeThread}
+            onSnooze={askSnooze}
           />
         {/if}
       </div>
       {#if searching}
-        <SearchList bind:this={found} openId={route.thread} compact={narrow} {me} onOpen={openThread} onClose={closeThread} />
+        <SearchList bind:this={found} openId={route.thread} compact={narrow} {me} onOpen={openThread} onClose={closeThread} onSnooze={askSnooze} />
       {/if}
       {#if narrow}
         <PhoneBar
@@ -431,6 +441,17 @@
         const ids = moveIds!
         moveIds = null
         cur?.act('move', { ids, folderId: f.id, name: f.name })
+      }}
+    />
+  {/if}
+
+  {#if snoozeIds}
+    <SnoozePicker
+      onClose={() => (snoozeIds = null)}
+      onPick={(at) => {
+        const ids = snoozeIds!
+        snoozeIds = null
+        cur?.act('snooze', { ids, until: at, name: formatWake(at, Date.now()) })
       }}
     />
   {/if}

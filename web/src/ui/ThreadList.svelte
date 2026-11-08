@@ -37,6 +37,7 @@
     empty,
     onOpen,
     onClose,
+    onSnooze,
   }: {
     folder: number | null
     folderRole: string | null
@@ -47,6 +48,7 @@
     empty: string
     onOpen: (id: number) => void
     onClose: () => void
+    onSnooze: (ids: number[]) => void
   } = $props()
 
   let viewport: HTMLDivElement
@@ -356,17 +358,19 @@
     return rows.length && rows.every((r) => r?.starred) ? 'unstar' : 'star'
   }
 
-  export function act(op: string, o: { ids?: number[]; folderId?: number; name?: string } = {}) {
+  export function act(op: string, o: { ids?: number[]; folderId?: number; name?: string; until?: number } = {}) {
     if (folder == null || SAME_FOLDER[op] === folderRole || o.folderId === folder) return
     const ids = o.ids ?? targetIds()
     if (!ids.length) return
+    if (op === 'snooze' && o.until == null) return onSnooze(ids)
     performance.mark('relay:action-start')
-    if (MOVE_OPS.has(op)) removeRows(new Set(ids))
+    // Snoozing again from the Snoozed list only changes the wake time.
+    if (MOVE_OPS.has(op) && !(op === 'snooze' && folderRole === 'snoozed')) removeRows(new Set(ids))
     else {
       patchRows(ids, op)
       if (!o.ids) selected = new Set()
     }
-    const req = { op, thread_ids: ids, folder_id: folder, args: o.folderId != null ? { folder_id: o.folderId } : {} }
+    const req = { op, thread_ids: ids, folder_id: folder, args: { ...(o.folderId != null && { folder_id: o.folderId }), ...(o.until != null && { until: o.until }) } }
     void perform(req, describe(op, ids.length, o.name)).then((ok) => {
       if (!ok) void refresh()
     })
