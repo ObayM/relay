@@ -11,7 +11,7 @@
   import { loadFirstFrame, watchInbox } from './lib/firstframe'
   import { getPref, readerMode, setPref, splitFraction, type ReaderMode } from './lib/prefs'
   import { navigate, route } from './lib/router.svelte'
-  import { redirectToLogin, store, type LockState } from './lib/store'
+  import { redirectToLogin, store } from './lib/store'
   import type { FolderRow, SyncStatus } from './lib/types'
   import { showToast, undo } from './lib/undo.svelte'
   import Confirm from './ui/Confirm.svelte'
@@ -27,7 +27,6 @@
   let folders = $state<FolderRow[]>(ff?.folders ?? [])
   let me = $state(ff?.me ?? '')
   let status = $state<SyncStatus>(store.status)
-  let lock = $state<LockState>(store.lock)
   let narrow = $state(!wide.matches)
   let sidebarOpen = $state(getPref('sidebar') !== 'closed')
   let drawer = $state(false)
@@ -72,7 +71,6 @@
     wide.addEventListener('change', onWide)
     const offs = [
       store.onStatus((s) => (status = s)),
-      store.onLock((l) => (lock = l)),
       store.onToast((text) => showToast(text, { error: true })),
       watchInbox(store, () => me),
       store.subscribe((inv) => {
@@ -158,7 +156,7 @@
   }
 
   function onKey(e: KeyboardEvent) {
-    if (e.ctrlKey || e.metaKey || e.altKey || lock !== 'owner' || moveIds || deleteIds || (compose.session && !inlineHere)) return
+    if (e.ctrlKey || e.metaKey || e.altKey || moveIds || deleteIds || (compose.session && !inlineHere)) return
     const t = e.target as HTMLElement
     if (t.closest('input, textarea, select, [contenteditable="true"], .composer')) return
     if (e.key === 'Escape' && selected) {
@@ -387,14 +385,6 @@
 
   <Toast />
 
-  {#if lock === 'other' || lock === 'lost'}
-    <div class="lock" role="alertdialog" aria-label="Relay is open in another window">
-      <div class="box">
-        <p>Relay is open in another window.</p>
-        <button onclick={() => store.takeOver()}>Use Relay here</button>
-      </div>
-    </div>
-  {/if}
 </div>
 
 <style>
@@ -520,28 +510,5 @@
     overflow: hidden;
     border-radius: var(--radius-lg);
     box-shadow: var(--shadow);
-  }
-  .lock {
-    position: fixed;
-    inset: 0;
-    z-index: 100;
-    display: grid;
-    place-items: center;
-    background: var(--bg);
-  }
-  .box {
-    text-align: center;
-  }
-  .box p {
-    margin: 0 0 16px;
-    color: var(--text-2);
-  }
-  .box button {
-    height: 32px;
-    padding: 0 16px;
-    border-radius: var(--radius);
-    background: var(--accent);
-    color: #fff;
-    font-weight: 500;
   }
 </style>

@@ -8,7 +8,14 @@ import { Sync } from './sync'
 
 const MB = 1024 * 1024
 const scope = self as unknown as { postMessage(m: unknown): void; onmessage: ((e: MessageEvent) => void) | null }
-const emit = (e: WorkerEvent) => scope.postMessage(e)
+// Other tabs reach this worker through the bus once it's ready; see Store in lib/store.ts.
+const bus = new BroadcastChannel('relay-bus')
+const leaderId = crypto.randomUUID()
+let serving = false
+const emit = (e: WorkerEvent) => {
+  scope.postMessage(e)
+  if (serving) bus.postMessage({ t: 'ev', ev: e })
+}
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const CONTACTS_TTL_MS = 60_000
 
@@ -43,6 +50,8 @@ async function init(opts: { phone: boolean }) {
   if (!mail.getMeta('device')) mail.setMeta('device', crypto.randomUUID())
   sync = new Sync(mail, emit, persistent)
   sync.start()
+  serving = true
+  bus.postMessage({ t: 'ready', leader: leaderId })
   return { persistent }
 }
 
@@ -77,6 +86,8 @@ const handlers: Record<string, (...a: any[]) => unknown> = {
   setMeta: (key: string, value: string) => mail.setMeta(key, value),
   status: () => sync.status(),
   close: () => {
+    serving = false
+    bus.close()
     sync?.stop()
     mail?.close()
   },
@@ -88,5 +99,17 @@ scope.onmessage = async (e: MessageEvent<{ id: number; m: string; a: unknown[] }
     scope.postMessage({ id, r: await handlers[m](...a) })
   } catch (err) {
     scope.postMessage({ id, e: err instanceof Error ? err.message : String(err) })
+  }
+}
+
+bus.onmessage = async (e: MessageEvent<{ t: string; from?: string; id?: number; m?: string; a?: unknown[] }>) => {
+  const d = e.data
+  if (!serving) return
+  if (d.t === 'hello') bus.postMessage({ t: 'ready', leader: leaderId })
+  if (d.t !== 'req' || !d.m || d.m === 'init' || d.m === 'close' || !handlers[d.m]) return
+  try {
+    bus.postMessage({ t: 'res', to: d.from, id: d.id, r: await handlers[d.m](...(d.a ?? [])) })
+  } catch (err) {
+    bus.postMessage({ t: 'res', to: d.from, id: d.id, e: err instanceof Error ? err.message : String(err) })
   }
 }

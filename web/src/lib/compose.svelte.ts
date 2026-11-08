@@ -71,6 +71,7 @@ export function initCompose() {
   started = true
   store.onOutbox(onOutbox)
   store.onStatus((s) => s.state === 'online' && void flushOffline())
+  store.onLock((l) => l === 'leader' && void flushOffline())
   addEventListener('online', () => void flushOffline())
   void ensureIdentities().catch(() => {})
   void flushOffline()
@@ -303,6 +304,7 @@ async function undoSend() {
 
 function onOutbox(item: OutboxItem) {
   if (item.status === 'failed') {
+    if (!mine.has(item.id) && !document.hasFocus()) return
     showToast(`Couldn't send: ${item.last_error ?? 'unknown error'}`, {
       error: true,
       ms: 15_000,
@@ -314,7 +316,8 @@ function onOutbox(item: OutboxItem) {
 }
 
 async function flushOffline() {
-  if (flushing || !navigator.onLine) return
+  // The queue is shared through the DB, so only the leader tab drains it.
+  if (flushing || !navigator.onLine || store.lock !== 'leader') return
   flushing = true
   try {
     for (const d of await store.draftsDirty()) {

@@ -2,7 +2,8 @@ import type { Body, Draft, OutboxItem, SendRequest } from './proto'
 import type { AllowRules } from './images'
 import type { ActRequest, ActResult, BucketRange, Contact, FolderRow, GroupCount, Invalidation, SyncStatus, ThreadRow, ThreadView, WorkerEvent } from './types'
 
-export type LockState = 'pending' | 'owner' | 'other' | 'lost'
+/** `leader` owns the DB worker; `follower` tabs send their calls to the leader's worker over the bus. */
+export type LockState = 'pending' | 'leader' | 'follower'
 
 export interface Inval {
   tables: Set<string>
@@ -11,16 +12,31 @@ export interface Inval {
 }
 
 const LOCK_NAME = 'relay-db'
+const BUS_NAME = 'relay-bus'
 const RULES_KEY = 'image_allow'
+
+type Call = { res: (v: any) => void; rej: (e: Error) => void; m: string; a: unknown[] }
+type BusMsg =
+  | { t: 'ready'; leader: string }
+  | { t: 'ev'; ev: WorkerEvent }
+  | { t: 'res'; to: string; id: number; r?: unknown; e?: string }
+
+const forever = () => new Promise<void>(() => {})
 
 export class Store {
   status: SyncStatus = { state: 'syncing' }
   lock: LockState = 'pending'
 
   private worker: Worker | null = null
-  private calls = new Map<number, { res: (v: any) => void; rej: (e: Error) => void }>()
+  private bus: BroadcastChannel | null = null
+  private abort: AbortController | null = null
+  private release: (() => void) | null = null
+  private leader: string | null = null
+  private readonly tabId = crypto.randomUUID()
+  private calls = new Map<number, Call>()
   private nextId = 1
   private ready = deferred()
+  private lastView: number | null | undefined
   private invSubs = new Set<(i: Inval) => void>()
   private statusSubs = new Set<(s: SyncStatus) => void>()
   private toastSubs = new Set<(text: string) => void>()
@@ -33,42 +49,73 @@ export class Store {
   constructor(private opts: { phone: boolean }) {}
 
   connect() {
+    addEventListener('focus', () => this.lastView !== undefined && void this.view(this.lastView))
+    // A page parked in the back/forward cache would keep the lock (or its place in the queue) while frozen.
+    addEventListener('pagehide', () => this.suspend())
+    addEventListener('pageshow', (e) => e.persisted && this.acquire())
+    this.acquire()
+  }
+
+  private acquire() {
     if (!navigator.locks) {
-      this.hold()
+      this.lead()
       return
     }
-    void navigator.locks
-      .request(LOCK_NAME, { ifAvailable: true }, (lock) => {
-        if (!lock) {
-          this.setLock('other')
-          return
-        }
-        this.hold()
-        return new Promise<void>(() => {})
-      })
-      .catch(() => this.lose())
+    const abort = (this.abort = new AbortController())
+    const hold = () => {
+      this.lead()
+      return new Promise<void>((r) => (this.release = r))
+    }
+    void navigator.locks.request(LOCK_NAME, { ifAvailable: true }, (lock) => {
+      if (lock) return hold()
+      this.follow()
+      // Queue for the lock so this tab takes over when the leader goes away.
+      navigator.locks.request(LOCK_NAME, { signal: abort.signal }, hold).catch(() => {})
+    })
   }
 
-  takeOver() {
-    void navigator.locks
-      .request(LOCK_NAME, { steal: true }, () => {
-        this.hold()
-        return new Promise<void>(() => {})
-      })
-      .catch(() => this.lose())
-  }
-
-  private hold() {
-    this.setLock('owner')
-    this.boot()
-  }
-
-  private lose() {
+  private suspend() {
+    this.abort?.abort()
+    this.abort = null
+    this.release?.()
+    this.release = null
     this.worker?.terminate()
     this.worker = null
-    this.calls.clear()
-    this.ready = deferred()
-    this.setLock('lost')
+    this.bus?.close()
+    this.bus = null
+    this.leader = null
+    if (this.ready.done) this.ready = deferred()
+    this.setLock('pending')
+  }
+
+  private follow() {
+    this.setLock('follower')
+    const bus = new BroadcastChannel(BUS_NAME)
+    this.bus = bus
+    bus.onmessage = (e: MessageEvent<BusMsg>) => this.onBus(e.data)
+    bus.postMessage({ t: 'hello' })
+  }
+
+  private onBus(d: BusMsg) {
+    if (d.t === 'ready') {
+      if (d.leader === this.leader) return
+      this.leader = d.leader
+      // A new leader: anything we sent to the old one may never be answered.
+      for (const [id, c] of this.calls) this.post(id, c.m, c.a)
+      this.ready.resolve()
+      void this.raw<SyncStatus>('status', []).then((s) => this.onMessage({ ev: 'status', ...s }))
+      if (this.lastView !== undefined) void this.raw('view', [this.lastView])
+    } else if (d.t === 'ev') this.onMessage(d.ev)
+    else if (d.t === 'res' && d.to === this.tabId) this.onMessage({ id: d.id, r: d.r, e: d.e })
+  }
+
+  private lead() {
+    this.bus?.close()
+    this.bus = null
+    this.leader = null
+    if (this.ready.done) this.ready = deferred()
+    this.setLock('leader')
+    this.boot()
   }
 
   private setLock(s: LockState) {
@@ -82,17 +129,30 @@ export class Store {
     w.onmessage = (e: MessageEvent) => this.onMessage(e.data)
     w.onerror = (e) => console.error('relay: db worker error', e.message)
     const ready = this.ready
+    const stranded = [...this.calls.keys()]
     this.raw('init', [{ phone: this.opts.phone }]).then(
-      () => ready.resolve(),
+      () => {
+        for (const id of stranded) {
+          const c = this.calls.get(id)
+          if (c) this.post(id, c.m, c.a)
+        }
+        if (stranded.length && this.lastView !== undefined) void this.raw('view', [this.lastView])
+        ready.resolve()
+      },
       (e) => console.error('relay: db worker failed to start', e),
     )
+  }
+
+  private post(id: number, m: string, a: unknown[]) {
+    if (this.worker) this.worker.postMessage({ id, m, a })
+    else this.bus?.postMessage({ t: 'req', from: this.tabId, id, m, a })
   }
 
   private raw<T>(m: string, a: unknown[]): Promise<T> {
     return new Promise((res, rej) => {
       const id = this.nextId++
-      this.calls.set(id, { res, rej })
-      this.worker?.postMessage({ id, m, a })
+      this.calls.set(id, { res, rej, m, a })
+      this.post(id, m, a)
     })
   }
 
@@ -198,7 +258,9 @@ export class Store {
     await this.prefetchThreads(ids)
   }
 
+  /** The server polls one active folder; the last tab to view or focus wins. */
   view(folder: number | null) {
+    this.lastView = folder
     return this.call<void>('view', folder)
   }
 
@@ -261,9 +323,14 @@ export class Store {
 }
 
 function deferred() {
-  let resolve!: () => void
-  const promise = new Promise<void>((r) => (resolve = r))
-  return { promise, resolve }
+  const d = { done: false, promise: null as unknown as Promise<void>, resolve: () => {} }
+  d.promise = new Promise<void>((r) => {
+    d.resolve = () => {
+      d.done = true
+      r()
+    }
+  })
+  return d
 }
 
 export function redirectToLogin() {
