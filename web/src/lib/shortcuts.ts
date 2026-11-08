@@ -48,7 +48,7 @@ export const SHORTCUTS = [
   { id: 'go_inbox', label: 'Go to Inbox', group: 'Go to', keys: ['g i'] },
   { id: 'go_starred', label: 'Go to Starred', group: 'Go to', keys: ['g s'], soon: true },
   { id: 'go_snoozed', label: 'Go to Snoozed', group: 'Go to', keys: ['g z'], soon: true },
-  { id: 'go_scheduled', label: 'Go to Scheduled', group: 'Go to', keys: ['g l'], soon: true },
+  { id: 'go_scheduled', label: 'Go to Scheduled', group: 'Go to', keys: ['g l'] },
   { id: 'go_drafts', label: 'Go to Drafts', group: 'Go to', keys: ['g d'] },
   { id: 'go_sent', label: 'Go to Sent', group: 'Go to', keys: ['g t'] },
   { id: 'go_archive', label: 'Go to Archive', group: 'Go to', keys: ['g a'] },

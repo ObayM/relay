@@ -52,12 +52,12 @@ let flushing = false
 let last: Sent | null = null
 const mine = new Set<string>()
 
-const reason = async (res: Response) => {
+export const reason = async (res: Response) => {
   const j = (await res.json().catch(() => null)) as { error?: { message?: string } } | null
   return j?.error?.message ?? `The server refused that (${res.status})`
 }
 
-async function request(method: string, path: string, body?: unknown): Promise<Response> {
+export async function request(method: string, path: string, body?: unknown): Promise<Response> {
   const headers: Record<string, string> = { 'X-Requested-With': 'XMLHttpRequest' }
   if (method !== 'GET') headers['X-Relay'] = '1'
   if (body !== undefined) headers['Content-Type'] = 'application/json'

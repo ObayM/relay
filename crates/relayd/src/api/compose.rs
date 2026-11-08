@@ -5,7 +5,7 @@ use axum::{
     extract::{DefaultBodyLimit, Multipart, Path, State},
     http::StatusCode,
     response::Response,
-    routing::{get, post},
+    routing::{get, post, put},
 };
 use relay_proto::{Addr, Draft, DraftAttachment, Identity, OutboxItem, SendRequest, Upload};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -30,7 +30,9 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/uploads/{id}", get(get_upload))
         .route("/send", post(send_draft))
         .route("/outbox", get(outbox))
+        .route("/outbox/{id}", put(reschedule))
         .route("/outbox/{id}/cancel", post(cancel))
+        .route("/outbox/{id}/send-now", post(send_now))
 }
 
 fn ctx(st: &AppState) -> send::Ctx {
@@ -384,10 +386,11 @@ async fn send_draft(State(st): St, Extension(caller): Extension<Caller>, Json(re
 async fn outbox(State(st): St) -> ApiResult<Json<Vec<OutboxItem>>> {
     let day_ago = now_ms() - 86_400_000;
     let v = state(&st, move |c| {
-        let mut q = c.prepare(
-            "SELECT id, draft_json, status, send_at, attempts, last_error, sent_msgid FROM outbox
+        let mut q = c.prepare(&format!(
+            "SELECT {} FROM outbox
              WHERE status IN ('queued', 'sending', 'failed') OR created_at > ? ORDER BY send_at DESC LIMIT 100",
-        )?;
+            send::OUTBOX_COLS
+        ))?;
         let rows: Vec<anyhow::Result<OutboxItem>> = q.query_map([day_ago], send::item_row)?.collect::<rusqlite::Result<_>>()?;
         rows.into_iter().collect()
     })
@@ -399,7 +402,7 @@ async fn cancel(State(st): St, Extension(caller): Extension<Caller>, Path(id): P
     need(&caller, "send")?;
     let oid = id.clone();
     let item = state(&st, move |c| {
-        let n = c.execute("UPDATE outbox SET status = 'cancelled' WHERE id = ? AND status = 'queued'", [&oid])?;
+        let n = c.execute("UPDATE outbox SET status = 'cancelled' WHERE id = ? AND status IN ('queued', 'failed')", [&oid])?;
         let item = send::outbox_item(c, &oid)?;
         Ok(match (n, item) {
             (_, None) => Err(AppError::not_found()),
@@ -409,5 +412,41 @@ async fn cancel(State(st): St, Extension(caller): Extension<Caller>, Path(id): P
     })
     .await??;
     send::broadcast(&ctx(&st), &id);
+    Ok(Json(item))
+}
+
+#[derive(serde::Deserialize)]
+struct Reschedule {
+    send_at: i64,
+}
+
+async fn reschedule(State(st): St, Extension(caller): Extension<Caller>, Path(id): Path<String>, Json(req): Json<Reschedule>) -> ApiResult<Json<OutboxItem>> {
+    requeue(&st, &caller, id, req.send_at.max(now_ms())).await
+}
+
+async fn send_now(State(st): St, Extension(caller): Extension<Caller>, Path(id): Path<String>) -> ApiResult<Json<OutboxItem>> {
+    requeue(&st, &caller, id, now_ms()).await
+}
+
+/// Moves a scheduled or failed send to a new time. A failed one starts its retries over.
+async fn requeue(st: &Arc<AppState>, caller: &Caller, id: String, send_at: i64) -> ApiResult<Json<OutboxItem>> {
+    need(caller, "send")?;
+    let oid = id.clone();
+    let item = state(st, move |c| {
+        let n = c.execute(
+            "UPDATE outbox SET send_at = ?, attempts = CASE status WHEN 'failed' THEN 0 ELSE attempts END,
+             last_error = CASE status WHEN 'failed' THEN NULL ELSE last_error END, status = 'queued'
+             WHERE id = ? AND status IN ('queued', 'failed')",
+            params![send_at, &oid],
+        )?;
+        let item = send::outbox_item(c, &oid)?;
+        Ok(match (n, item) {
+            (_, None) => Err(AppError::not_found()),
+            (0, Some(_)) => Err(conflict("too late, it's already sending or sent")),
+            (_, Some(i)) => Ok(i),
+        })
+    })
+    .await??;
+    send::broadcast(&ctx(st), &id);
     Ok(Json(item))
 }

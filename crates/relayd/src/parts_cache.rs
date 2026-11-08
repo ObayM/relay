@@ -67,7 +67,9 @@ mod tests {
         big.put(a.clone(), "image/png".into(), body.clone()).await.unwrap();
         assert_eq!(big.get(&a).await, Some(body.clone()));
 
-        // Over the cap, so the least recently used entry goes.
+        // Over the cap, so the least recently used entry goes. File mtimes use a coarse clock, so age `a` by hand.
+        let old = SystemTime::now() - std::time::Duration::from_secs(60);
+        std::fs::OpenOptions::new().write(true).open(dir.join(&a)).unwrap().set_modified(old).unwrap();
         let small = PartCache::new(dir.clone(), 40).unwrap();
         let b = PartCache::key(2, None, None, "1");
         small.put(b.clone(), "image/png".into(), body.clone()).await.unwrap();

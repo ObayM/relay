@@ -33,9 +33,11 @@ pub fn domain(cfg: &Config) -> &str {
     cfg.account.user.rsplit_once('@').map_or("localhost", |(_, d)| d)
 }
 
+pub const OUTBOX_COLS: &str = "id, draft_json, status, send_at, attempts, last_error, sent_msgid, sent_at";
+
 pub fn outbox_item(conn: &Connection, id: &str) -> Result<Option<OutboxItem>> {
     conn.query_row(
-        "SELECT id, draft_json, status, send_at, attempts, last_error, sent_msgid FROM outbox WHERE id = ?",
+        &format!("SELECT {OUTBOX_COLS} FROM outbox WHERE id = ?"),
         [id],
         item_row,
     )
@@ -54,6 +56,7 @@ pub fn item_row(r: &rusqlite::Row) -> rusqlite::Result<Result<OutboxItem>> {
             attempts: r.get(4)?,
             last_error: r.get(5)?,
             sent_msgid: r.get(6)?,
+            sent_at: r.get(7)?,
         })
     })();
     Ok(item)
@@ -183,8 +186,8 @@ async fn send_one(ctx: &Ctx, id: &str) -> Result<()> {
         match &outcome {
             Outcome::Sent(warn) => {
                 conn.execute(
-                    "UPDATE outbox SET status = 'sent', attempts = attempts + 1, last_error = ?, sent_msgid = ? WHERE id = ?",
-                    params![warn, msgid, id],
+                    "UPDATE outbox SET status = 'sent', attempts = attempts + 1, last_error = ?, sent_msgid = ?, sent_at = ? WHERE id = ?",
+                    params![warn, msgid, now_ms(), id],
                 )?;
             }
             Outcome::Retry(m) => {

@@ -283,6 +283,9 @@ pub struct OutboxItem {
     pub attempts: i64,
     pub last_error: Option<String>,
     pub sent_msgid: Option<String>,
+    /// Unix ms when it actually went out; later than `send_at` when the server was down.
+    #[serde(default)]
+    pub sent_at: Option<i64>,
 }
 
 /// `GET /api/v1/search?q=&limit=` (limit default 50, max 200). Operators are in PLAN 7.18.

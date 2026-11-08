@@ -12,6 +12,7 @@
   import { getPref, readerMode, setPref, splitFraction, type ReaderMode } from './lib/prefs'
   import { bodyHtml, parseLaunch } from './lib/mailto'
   import type { Ctx } from './lib/palette'
+  import { initOutbox, outboxCounts } from './lib/outbox.svelte'
   import { navigate, route } from './lib/router.svelte'
   import { clearSearch, initSearch, rememberQuery, search, setQuery } from './lib/search.svelte'
   import { createMatcher, type ShortcutId } from './lib/shortcuts'
@@ -22,6 +23,7 @@
   import FolderPicker from './ui/FolderPicker.svelte'
   import PhoneBar from './ui/PhoneBar.svelte'
   import Reader from './ui/Reader.svelte'
+  import ScheduledList from './ui/ScheduledList.svelte'
   import SearchBar from './ui/SearchBar.svelte'
   import SearchList from './ui/SearchList.svelte'
   import Sidebar from './ui/Sidebar.svelte'
@@ -52,13 +54,14 @@
   const matcher = createMatcher()
 
   const inboxId = $derived(folders.find((f) => f.role === 'inbox')?.id ?? null)
-  const folderId = $derived(route.folder === 'inbox' ? inboxId : route.folder)
+  const scheduledView = $derived(route.folder === 'scheduled')
+  const folderId = $derived(route.folder === 'inbox' ? inboxId : typeof route.folder === 'number' ? route.folder : null)
   const folder = $derived(folders.find((f) => f.id === folderId))
   const folderRole = $derived(folder?.role ?? null)
   const searching = $derived(search.q.trim() !== '')
   const cur = $derived(searching ? found : list)
   const selected = $derived(cur?.selectionCount() ?? 0)
-  const title = $derived(searching ? 'Search' : route.folder === 'inbox' ? 'Inbox' : (folder?.name ?? ''))
+  const title = $derived(searching ? 'Search' : route.folder === 'inbox' ? 'Inbox' : scheduledView ? 'Scheduled' : (folder?.name ?? ''))
   const effMode = $derived(narrow ? 'full' : mode)
   const seed = $derived(ff && folderId === ff.inboxId ? ff.rows : null)
   const open = $derived(route.thread != null)
@@ -72,6 +75,7 @@
   onMount(() => {
     store.connect()
     initCompose()
+    initOutbox()
     initSearch()
     void reloadFolders()
     launch()
@@ -174,6 +178,12 @@
     if (ids.length) deleteIds = ids
   }
 
+  function goScheduled() {
+    if (searching) clearSearch()
+    navigate('scheduled', null)
+    drawer = false
+  }
+
   function goTo(id: number) {
     if (searching) clearSearch()
     selectFolder(id)
@@ -234,6 +244,7 @@
     select_none: () => cur?.clearSelection(),
     select_unread: () => void cur?.selectAll(true),
     go_inbox: () => (inboxId == null ? false : goTo(inboxId)),
+    go_scheduled: () => goScheduled(),
     go_drafts: () => goRole('drafts'),
     go_sent: () => goRole('sent'),
     go_archive: () => goRole('archive'),
@@ -301,7 +312,16 @@
   {#if narrow ? drawer : sidebarOpen}
     {#if narrow}<button class="scrim" aria-label="Close menu" onclick={() => (drawer = false)}></button>{/if}
     <aside class:drawer={narrow}>
-      <Sidebar {folders} active={folderId} {status} onSelect={selectFolder} onCompose={() => void openNew()} />
+      <Sidebar
+        {folders}
+        active={scheduledView ? null : folderId}
+        {status}
+        onSelect={selectFolder}
+        onCompose={() => void openNew()}
+        scheduled={outboxCounts()}
+        scheduledActive={scheduledView}
+        onScheduled={goScheduled}
+      />
     </aside>
   {/if}
 
@@ -326,18 +346,22 @@
       </header>
       <SearchBar bind:this={bar} {folders} compact={narrow} onOpen={openThread} onDown={() => found?.move(1)} />
       <div class="swap" class:off={searching}>
-        <ThreadList
-          bind:this={list}
-          folder={folderId}
-          {folderRole}
-          openId={route.thread}
-          compact={narrow}
-          {me}
-          {seed}
-          empty={route.folder === 'inbox' ? 'All done.' : 'Nothing here.'}
-          onOpen={openThread}
-          onClose={closeThread}
-        />
+        {#if scheduledView}
+          <ScheduledList />
+        {:else}
+          <ThreadList
+            bind:this={list}
+            folder={folderId}
+            {folderRole}
+            openId={route.thread}
+            compact={narrow}
+            {me}
+            {seed}
+            empty={route.folder === 'inbox' ? 'All done.' : 'Nothing here.'}
+            onOpen={openThread}
+            onClose={closeThread}
+          />
+        {/if}
       </div>
       {#if searching}
         <SearchList bind:this={found} openId={route.thread} compact={narrow} {me} onOpen={openThread} onClose={closeThread} />

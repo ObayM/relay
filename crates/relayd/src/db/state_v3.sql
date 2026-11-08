@@ -1,0 +1,1 @@
+ALTER TABLE outbox ADD COLUMN sent_at INTEGER;

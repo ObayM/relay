@@ -9,12 +9,18 @@
     status,
     onSelect,
     onCompose,
+    scheduled,
+    scheduledActive,
+    onScheduled,
   }: {
     folders: FolderRow[]
     active: number | null
     status: SyncStatus
     onSelect: (id: number) => void
     onCompose: () => void
+    scheduled: { count: number; failed: boolean }
+    scheduledActive: boolean
+    onScheduled: () => void
   } = $props()
 
   const ROLES = ['inbox', 'snoozed', 'drafts', 'sent', 'archive', 'spam', 'trash']
@@ -22,6 +28,7 @@
 
   let open = $state(true)
 
+  const scheduledAfter = $derived(folders.some((f) => f.role === 'snoozed') ? 'snoozed' : 'inbox')
   const main = $derived(
     ROLES.map((r) => folders.find((f) => f.role === r)).filter((f): f is FolderRow => !!f),
   )
@@ -44,6 +51,14 @@
           {#if f.unread > 0}<span class="count">{f.unread}</span>{/if}
         </button>
       </li>
+      {#if f.role === scheduledAfter}
+        <li>
+          <button class="item" class:active={scheduledActive} onclick={onScheduled}>
+            <span class="name">Scheduled</span>
+            {#if scheduled.count > 0}<span class="count" class:bad={scheduled.failed}>{scheduled.count}</span>{/if}
+          </button>
+        </li>
+      {/if}
     {/each}
   </ul>
   {#if other.length}
@@ -137,6 +152,10 @@
   .count {
     font-size: 12px;
     color: var(--text-2);
+  }
+  .count.bad {
+    color: var(--danger);
+    font-weight: 600;
   }
   .group {
     margin-top: 12px;

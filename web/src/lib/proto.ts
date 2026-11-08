@@ -195,4 +195,5 @@ export interface OutboxItem {
   attempts: number
   last_error: string | null
   sent_msgid: string | null
+  sent_at?: number | null
 }
