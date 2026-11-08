@@ -206,6 +206,86 @@ pub struct ActionAccepted {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Identity {
+    pub id: i64,
+    pub addr: String,
+    pub name: Option<String>,
+    pub signature_html: Option<String>,
+    pub is_default: bool,
+}
+
+/// An attachment on a draft: an upload, or a part of an existing message (forwards re-attach originals server-side).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DraftAttachment {
+    #[serde(default)]
+    pub upload_id: Option<String>,
+    #[serde(default)]
+    pub message_id: Option<i64>,
+    #[serde(default)]
+    pub section: Option<String>,
+    pub filename: String,
+    pub mime: String,
+    pub size: i64,
+    /// Set for pasted inline images; the HTML references them as `cid:<inline_cid>`.
+    #[serde(default)]
+    pub inline_cid: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Draft {
+    /// Client-generated UUID.
+    pub id: String,
+    /// Local message id being replied to; the server derives In-Reply-To/References from it.
+    #[serde(default)]
+    pub reply_to: Option<i64>,
+    #[serde(default)]
+    pub forward_of: Option<i64>,
+    pub from: Addr,
+    #[serde(default)]
+    pub to: Vec<Addr>,
+    #[serde(default)]
+    pub cc: Vec<Addr>,
+    #[serde(default)]
+    pub bcc: Vec<Addr>,
+    #[serde(default)]
+    pub subject: String,
+    #[serde(default)]
+    pub html: String,
+    #[serde(default)]
+    pub attachments: Vec<DraftAttachment>,
+    #[serde(default)]
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Upload {
+    pub id: String,
+    pub filename: String,
+    pub mime: String,
+    pub size: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SendRequest {
+    pub draft: Draft,
+    /// Unix ms. None means now + the server's undo window.
+    #[serde(default)]
+    pub send_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OutboxItem {
+    pub id: String,
+    pub draft: Draft,
+    /// queued | sending | sent | failed | cancelled
+    pub status: String,
+    pub send_at: i64,
+    pub attempts: i64,
+    pub last_error: Option<String>,
+    pub sent_msgid: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum ClientMsg {
     Hello {
@@ -227,6 +307,7 @@ pub enum ServerMsg {
     Bodies { items: Vec<Body> },
     Reset,
     OpFailed { op_id: String, reason: String },
+    Outbox { item: OutboxItem },
     SyncProgress { folder: i64, done: u64, total: u64 },
     Pong,
 }
