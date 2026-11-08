@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte'
   import { describe, MOVE_OPS } from '../lib/actions'
-  import { refreshRows, search } from '../lib/search.svelte'
+  import { refreshRows, search, setQuery } from '../lib/search.svelte'
   import { store } from '../lib/store'
   import { perform } from '../lib/undo.svelte'
   import ThreadRowView from './ThreadRow.svelte'
@@ -217,7 +217,14 @@
     {/each}
   </div>
   {#if showEmpty}
-    <div class="empty">No results for “{search.q.trim()}”.</div>
+    <div class="empty">
+      <div>
+        <p>No results for “{search.q.trim()}”.</p>
+        {#if !/(^|\s)-?in:/i.test(search.q)}
+          <button class="wide" onclick={() => setQuery(`${search.q.trim()} in:anywhere`)}>Include Spam and Trash</button>
+        {/if}
+      </div>
+    </div>
   {/if}
 </div>
 
@@ -243,5 +250,25 @@
     text-align: center;
     color: var(--text-2);
     pointer-events: none;
+  }
+  .empty p {
+    margin: 0 0 12px;
+  }
+  .wide {
+    height: 32px;
+    padding: 0 14px;
+    border-radius: var(--radius);
+    background: var(--hover);
+    color: var(--text);
+    font-weight: 500;
+    pointer-events: auto;
+  }
+  .wide:hover {
+    background: var(--selected);
+  }
+  @media (max-width: 899px) {
+    .wide {
+      height: 44px;
+    }
   }
 </style>
