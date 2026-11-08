@@ -104,7 +104,7 @@ pub struct Send {
 impl Default for Send {
     fn default() -> Self {
         Self {
-            undo_seconds: 10,
+            undo_seconds: 3,
             timezone: "Africa/Cairo".into(),
         }
     }

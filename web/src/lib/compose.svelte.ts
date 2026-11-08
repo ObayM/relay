@@ -5,7 +5,9 @@ import { buildCompose, pickIdentity, type ComposeKind } from './reply'
 import { redirectToLogin, store } from './store'
 import { showToast, toast } from './undo.svelte'
 
-const UNDO_MS = 10_000
+// Matches relayd's send.undo_seconds default.
+const UNDO_MS = 3_000
+const SCHEDULED_TOAST_MS = 10_000
 const LOCAL_MS = 500
 const SERVER_MS = 5000
 const IDENTITIES_KEY = 'identities'
@@ -239,7 +241,7 @@ export function sendSession(sendAt: number | null) {
 const undoAction = { label: 'Undo', run: () => void undoSend() }
 
 function sendToast(scheduled: number | null, until: number) {
-  if (scheduled) showToast(`Scheduled for ${formatFullDate(scheduled)}`, { action: undoAction, ms: UNDO_MS })
+  if (scheduled) showToast(`Scheduled for ${formatFullDate(scheduled)}`, { action: undoAction, ms: SCHEDULED_TOAST_MS })
   else showToast('Sending…', { action: undoAction, until })
 }
 
@@ -271,7 +273,7 @@ function send(draft: Draft, sendAt: number | null, threadId: number | null) {
       s.queued = true
       await store.sendQueue(req)
       void store.draftDelete(draft.id)
-      if (last === s) showToast("You're offline. It will send when you reconnect", { action: undoAction, ms: 15_000 })
+      if (last === s) showToast("You're offline. It will send when you reconnect", { kind: 'offline', action: undoAction, ms: 15_000 })
     } else {
       showToast(`Couldn't send: ${r.error}`, { error: true })
       void openDraft(draft, threadId)
@@ -296,10 +298,10 @@ async function undoSend() {
       mine.delete(s.item.id)
       showToast('Send cancelled')
       void openDraft(s.draft, s.threadId)
-    } else if (res.status === 409) showToast('Already sent')
+    } else if (res.status === 409) showToast('Already sent', { kind: 'info' })
     else showToast(`Couldn't undo: ${await reason(res)}`, { error: true })
   } catch {
-    showToast("Couldn't undo while offline", { error: true })
+    showToast("Couldn't undo while offline", { kind: 'offline' })
   }
 }
 
