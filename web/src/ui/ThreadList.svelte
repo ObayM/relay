@@ -1,0 +1,345 @@
+<script lang="ts">
+  import { untrack } from 'svelte'
+  import { bucketIndex, dateBuckets, type Bucket } from '../lib/dates'
+  import { markRows } from '../lib/firstframe'
+  import { store } from '../lib/store'
+  import type { ThreadRow } from '../lib/types'
+  import ThreadRowView from './ThreadRow.svelte'
+
+  const CHUNK = 100
+  const KEEP_CHUNKS = 12
+  const HEADER_H = 32
+  const OVERSCAN = 10
+
+  interface Group {
+    key: string
+    label: string
+    count: number
+  }
+  interface Laid extends Group {
+    start: number
+    top: number
+  }
+
+  let {
+    folder,
+    openId,
+    compact,
+    me,
+    seed,
+    empty,
+    onOpen,
+  }: {
+    folder: number | null
+    openId: number | null
+    compact: boolean
+    me: string
+    seed: ThreadRow[] | null
+    empty: string
+    onOpen: (id: number) => void
+  } = $props()
+
+  let viewport: HTMLDivElement
+  let scrollTop = $state(0)
+  let height = $state(600)
+  let now = $state(Date.now())
+  let live = $state(false)
+  let groups = $state.raw<Group[]>([])
+  let cache = $state.raw(new Map<number, ThreadRow[]>())
+  let cursor = $state(-1)
+  let gen = 0
+  const pending = new Set<number>()
+  let prefetchTimer: ReturnType<typeof setTimeout> | undefined
+
+  const rowH = $derived(compact ? 64 : 36)
+  const laid = $derived(layout(groups, rowH))
+  const total = $derived(groups.reduce((n, g) => n + g.count, 0))
+  const totalH = $derived(laid.length ? laid[laid.length - 1].top + HEADER_H + laid[laid.length - 1].count * rowH : 0)
+
+  type Item = { kind: 'h'; key: string; top: number; label: string } | { kind: 'r'; key: string; top: number; index: number }
+
+  const items = $derived.by(() => {
+    const out: Item[] = []
+    const from = scrollTop - OVERSCAN * rowH
+    const to = scrollTop + height + OVERSCAN * rowH
+    let lo = 0
+    let hi = laid.length
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1
+      if (laid[mid].top + HEADER_H + laid[mid].count * rowH <= from) lo = mid + 1
+      else hi = mid
+    }
+    for (let gi = lo; gi < laid.length && laid[gi].top < to; gi++) {
+      const g = laid[gi]
+      out.push({ kind: 'h', key: `h${g.key}`, top: g.top, label: g.label })
+      const body = g.top + HEADER_H
+      const first = Math.max(0, Math.floor((from - body) / rowH))
+      const last = Math.min(g.count, Math.ceil((to - body) / rowH))
+      for (let i = first; i < last; i++) out.push({ kind: 'r', key: `r${g.start + i}`, top: body + i * rowH, index: g.start + i })
+    }
+    return out
+  })
+
+  function layout(gs: Group[], h: number): Laid[] {
+    let top = 0
+    let start = 0
+    return gs.map((g) => {
+      const l = { ...g, start, top }
+      top += HEADER_H + g.count * h
+      start += g.count
+      return l
+    })
+  }
+
+  function visibleRows(ls: Laid[], st: number, h: number, rh: number): [number, number] {
+    let first = Infinity
+    let last = -1
+    for (const g of ls) {
+      const body = g.top + HEADER_H
+      if (body + g.count * rh < st - OVERSCAN * rh || g.top > st + h + OVERSCAN * rh) continue
+      const a = g.start + Math.max(0, Math.floor((st - OVERSCAN * rh - body) / rh))
+      const b = g.start + Math.min(g.count, Math.ceil((st + h + OVERSCAN * rh - body) / rh)) - 1
+      first = Math.min(first, a)
+      last = Math.max(last, b)
+    }
+    return last < 0 ? [0, 0] : [first, last]
+  }
+
+  function rowAt(i: number): ThreadRow | undefined {
+    return cache.get(Math.floor(i / CHUNK))?.[i % CHUNK]
+  }
+
+  function setGroups(counts: { key: string; count: number }[], buckets: Bucket[]) {
+    const label = new Map(buckets.map((b) => [b.key, b.label]))
+    groups = counts.filter((c) => c.count > 0).map((c) => ({ key: c.key, label: label.get(c.key) ?? c.key, count: c.count }))
+  }
+
+  function applySeed(rows: ThreadRow[]) {
+    const buckets = dateBuckets(now)
+    const counts = buckets.map((b) => ({ key: b.key, count: 0 }))
+    for (const r of rows) {
+      const i = bucketIndex(r.date, buckets)
+      if (i >= 0) counts[i].count++
+    }
+    setGroups(counts, buckets)
+    cache = new Map([[0, rows]])
+  }
+
+  async function refresh() {
+    if (folder == null) return
+    const my = ++gen
+    const f = folder
+    const t = Date.now()
+    const buckets = dateBuckets(t)
+    const counts = await store.groups(f, buckets)
+    const next = layout(
+      counts.filter((c) => c.count > 0).map((c) => ({ ...c, label: '' })),
+      rowH,
+    )
+    const [a, b] = visibleRows(next, scrollTop, height, rowH)
+    const chunks: number[] = []
+    for (let c = Math.floor(a / CHUNK); c <= Math.floor(b / CHUNK); c++) chunks.push(c)
+    const fetched = await Promise.all(chunks.map((c) => store.threads(f, c * CHUNK, CHUNK)))
+    if (my !== gen) return
+    pending.clear()
+    now = t
+    setGroups(counts, buckets)
+    cache = new Map(chunks.map((c, i) => [c, fetched[i]]))
+    live = true
+    markRows('live-rows')
+  }
+
+  function ensure(a: number, b: number) {
+    if (!live || folder == null) return
+    const f = folder
+    const my = gen
+    for (let c = Math.floor(a / CHUNK); c <= Math.floor(b / CHUNK); c++) {
+      if (cache.has(c) || pending.has(c)) continue
+      pending.add(c)
+      void store.threads(f, c * CHUNK, CHUNK).then((rows) => {
+        if (my !== gen) return
+        pending.delete(c)
+        const next = new Map(cache).set(c, rows)
+        const mid = Math.floor((a + b) / 2 / CHUNK)
+        if (next.size > KEEP_CHUNKS) {
+          const far = [...next.keys()].sort((x, y) => Math.abs(y - mid) - Math.abs(x - mid))
+          for (const k of far.slice(0, next.size - KEEP_CHUNKS)) next.delete(k)
+        }
+        cache = next
+      })
+    }
+  }
+
+  $effect(() => {
+    const [a, b] = visibleRows(laid, scrollTop, height, rowH)
+    if (total) ensure(a, b)
+  })
+
+  $effect(() => {
+    const f = folder
+    untrack(() => {
+      gen++
+      pending.clear()
+      cursor = -1
+      if (viewport) {
+        viewport.scrollTop = 0
+        scrollTop = 0
+      }
+      if (f == null) return
+      if (!(seed && !live)) {
+        live = false
+        groups = []
+        cache = new Map()
+      }
+      void refresh()
+    })
+  })
+
+  $effect(() => {
+    rowH
+    untrack(() => {
+      if (live) void refresh()
+    })
+  })
+
+  $effect(() =>
+    store.subscribe((inv) => {
+      if (folder != null && inv.tables.has('thread_folders') && (inv.folderIds.has(folder) || inv.folderIds.size === 0)) void refresh()
+    }),
+  )
+
+  $effect(() => {
+    const ro = new ResizeObserver(() => (height = viewport.clientHeight))
+    ro.observe(viewport)
+    return () => ro.disconnect()
+  })
+
+  $effect(() => {
+    if (!live && items.some((it) => it.kind === 'r' && rowAt(it.index))) markRows('first-rows')
+  })
+
+  $effect(() => {
+    const id = openId
+    const f = folder
+    untrack(() => {
+      if (id == null || f == null || rowAt(cursor)?.id === id) return
+      void store.threadIndex(f, id).then((i) => {
+        if (i >= 0 && id === openId) {
+          cursor = i
+          ensureVisible(i)
+        }
+      })
+    })
+  })
+
+  $effect(() => {
+    const c = cursor
+    clearTimeout(prefetchTimer)
+    if (c < 0 || folder == null) return
+    const f = folder
+    prefetchTimer = setTimeout(() => void store.prefetchAround(f, c), 40)
+  })
+
+  untrack(() => {
+    if (seed) applySeed(seed)
+  })
+
+  function rowTop(index: number): number {
+    for (let i = laid.length - 1; i >= 0; i--) {
+      if (laid[i].start <= index) return index === laid[i].start ? laid[i].top : laid[i].top + HEADER_H + (index - laid[i].start) * rowH
+    }
+    return 0
+  }
+
+  function ensureVisible(index: number) {
+    const top = rowTop(index)
+    if (top < viewport.scrollTop) viewport.scrollTop = top
+    else if (top + rowH > viewport.scrollTop + viewport.clientHeight) viewport.scrollTop = top + rowH - viewport.clientHeight
+  }
+
+  async function openAt(index: number) {
+    if (folder == null) return
+    const row = rowAt(index) ?? (await store.threads(folder, index, 1))[0]
+    if (row) onOpen(row.id)
+  }
+
+  export function move(delta: number) {
+    if (!total) return
+    const next = cursor < 0 ? (delta > 0 ? 0 : total - 1) : Math.min(total - 1, Math.max(0, cursor + delta))
+    cursor = next
+    ensureVisible(next)
+    if (openId != null) void openAt(next)
+  }
+
+  export function openCursor() {
+    if (!total) return
+    if (cursor < 0) cursor = 0
+    void openAt(cursor)
+  }
+</script>
+
+<div class="list" bind:this={viewport} onscroll={() => (scrollTop = viewport.scrollTop)} role="listbox" tabindex="-1">
+  <div class="spacer" style="height: {totalH}px">
+    {#each items as it (it.key)}
+      {#if it.kind === 'h'}
+        <div class="hdr" style="transform: translateY({it.top}px); height: {HEADER_H}px">{it.label}</div>
+      {:else}
+        <ThreadRowView
+          row={rowAt(it.index)}
+          top={it.top}
+          height={rowH}
+          {compact}
+          {me}
+          {now}
+          selected={it.index === cursor}
+          onclick={() => {
+            cursor = it.index
+            void openAt(it.index)
+          }}
+          onprefetch={(id) => void store.prefetchThreads([id])}
+        />
+      {/if}
+    {/each}
+  </div>
+  {#if live && total === 0}
+    <div class="empty">{empty}</div>
+  {/if}
+</div>
+
+<style>
+  .list {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    outline: none;
+  }
+  .spacer {
+    position: relative;
+    overflow: hidden;
+  }
+  .hdr {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    padding: 0 12px 6px;
+    display: flex;
+    align-items: flex-end;
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: 600;
+    color: var(--text-2);
+    box-shadow: inset 0 -1px var(--divider);
+    will-change: transform;
+  }
+  .empty {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    color: var(--text-2);
+    pointer-events: none;
+  }
+</style>
