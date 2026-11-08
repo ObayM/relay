@@ -1,4 +1,5 @@
 pub mod auth;
+mod compose;
 pub mod rows;
 mod ws;
 
@@ -91,7 +92,8 @@ pub fn router(st: Arc<AppState>) -> Router {
         .route("/actions", post(actions))
         .route("/sync/snapshot", get(snapshot))
         .route("/sync/changes", get(changes))
-        .route("/ws", get(ws::handler));
+        .route("/ws", get(ws::handler))
+        .merge(compose::routes());
     Router::new()
         .nest("/api/v1", api)
         .route("/proxy/img/{sig}/{url}", get(image))

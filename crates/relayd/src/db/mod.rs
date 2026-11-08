@@ -11,7 +11,7 @@ use anyhow::{Context, Result};
 use rusqlite::{Connection, OptionalExtension, params};
 
 const MAIL_MIGRATIONS: &[&str] = &[include_str!("mail_v1.sql")];
-const STATE_MIGRATIONS: &[&str] = &[include_str!("state_v1.sql")];
+const STATE_MIGRATIONS: &[&str] = &[include_str!("state_v1.sql"), include_str!("state_v2.sql")];
 
 #[derive(Clone)]
 pub struct Db {

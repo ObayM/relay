@@ -9,7 +9,7 @@ use async_imap::{
     types::{Fetch, Flag, Name},
 };
 use futures::TryStreamExt;
-use rusqlite::OptionalExtension;
+use rusqlite::{OptionalExtension, params};
 
 use super::conn::{Session, decode_mutf7, quote, raw};
 use crate::{
@@ -329,6 +329,60 @@ impl Worker {
         })
         .await?;
         Ok(out)
+    }
+
+    /// One round trip thanks to LITERAL+. The message must be valid UTF-8 (our MIME output is 7-bit).
+    pub async fn append(&mut self, path: &str, flags: &str, data: &[u8]) -> Result<Option<u32>> {
+        let body = std::str::from_utf8(data).context("message is not UTF-8")?;
+        let cmd = format!("APPEND {} ({flags}) {{{}+}}\r\n{body}", quote(path), data.len());
+        let mut uid = None;
+        raw(&mut self.s, &cmd, |r| {
+            let code = match r {
+                Response::Data { outcome, .. } | Response::Done { outcome, .. } => outcome.code.as_ref(),
+                _ => None,
+            };
+            if let Some(ResponseCode::AppendUid(_, set)) = code {
+                uid = set.first().map(|m| match m {
+                    async_imap::imap_proto::rfc4315::UidSetMember::Uid(u) => *u,
+                    async_imap::imap_proto::rfc4315::UidSetMember::UidRange(r) => *r.start(),
+                });
+            }
+        })
+        .await?;
+        Ok(uid)
+    }
+
+    pub async fn expunge_uid(&mut self, path: &str, uid: u32) -> Result<()> {
+        self.select(path).await?;
+        raw(&mut self.s, &format!("UID STORE {uid} +FLAGS.SILENT (\\Deleted)"), |_| {}).await?;
+        raw(&mut self.s, &format!("UID EXPUNGE {uid}"), |_| {}).await
+    }
+
+    pub async fn add_flag(&mut self, message_id: i64, bit: i64, flag: &str) -> Result<()> {
+        let loc: Option<(String, i64)> = {
+            let conn = self.db.mail();
+            let tx = conn.unchecked_transaction()?;
+            let thread: Option<Option<i64>> = tx
+                .query_row("UPDATE messages SET flags = flags | ?1 WHERE id = ?2 RETURNING thread_id", params![bit, message_id], |r| r.get(0))
+                .optional()?;
+            if thread.is_some() {
+                crate::db::log_change(&tx, "message", message_id, "upsert")?;
+                thread::recompute(&tx, thread.flatten())?;
+            }
+            let loc = tx
+                .query_row(
+                    "SELECT f.path, COALESCE(m.orig_uid, m.uid) FROM messages m
+                     JOIN folders f ON f.id = COALESCE(m.orig_folder_id, m.folder_id) WHERE m.id = ?",
+                    [message_id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            tx.commit()?;
+            loc
+        };
+        let Some((path, uid)) = loc.filter(|l| l.1 > 0) else { return Ok(()) };
+        self.select(&path).await?;
+        raw(&mut self.s, &format!("UID STORE {uid} +FLAGS.SILENT ({flag})"), |_| {}).await
     }
 
     async fn select_condstore(&mut self, path: &str) -> Result<Selected> {

@@ -34,6 +34,11 @@ pub enum Job {
     Bodies(Vec<i64>),
     /// A raw message (`section` None) or one part, straight from IMAP.
     Fetch { message_id: i64, section: Option<String>, reply: FetchReply },
+    /// APPEND a message; replies with its APPENDUID.
+    Append { path: String, flags: String, data: Vec<u8>, reply: oneshot::Sender<Result<Option<u32>>> },
+    Expunge { path: String, uid: u32 },
+    /// Sets a flag bit locally and its IMAP flag on the server (\Answered, $Forwarded after a send).
+    Flag { message_id: i64, bit: i64, flag: &'static str },
 }
 
 #[derive(Default)]
@@ -80,7 +85,7 @@ impl Backoff {
 
 #[derive(Default)]
 struct Queue {
-    fetches: Vec<(i64, Option<String>, FetchReply)>,
+    direct: Vec<Job>,
     ops: bool,
     want: Vec<i64>,
     folders: BTreeSet<i64>,
@@ -94,12 +99,12 @@ impl Queue {
             }
             Job::Ops => self.ops = true,
             Job::Bodies(ids) => self.want.extend(ids),
-            Job::Fetch { message_id, section, reply } => self.fetches.push((message_id, section, reply)),
+            j @ (Job::Fetch { .. } | Job::Append { .. } | Job::Expunge { .. } | Job::Flag { .. }) => self.direct.push(j),
         }
     }
 
     fn is_empty(&self) -> bool {
-        self.fetches.is_empty() && !self.ops && self.want.is_empty() && self.folders.is_empty()
+        self.direct.is_empty() && !self.ops && self.want.is_empty() && self.folders.is_empty()
     }
 }
 
@@ -173,17 +178,38 @@ async fn run_worker(
     }
 }
 
-/// Runs the highest priority tier: fetches, then ops, then wanted bodies, then syncs.
+fn answer<T>(reply: oneshot::Sender<Result<T>>, r: Result<T>) -> Result<()> {
+    match r {
+        Ok(v) => drop(reply.send(Ok(v))),
+        Err(e) if conn::is_permanent(&e) => drop(reply.send(Err(e))),
+        Err(e) => {
+            let _ = reply.send(Err(anyhow!("{e:#}")));
+            return Err(e);
+        }
+    }
+    Ok(())
+}
+
+fn tolerate(what: &str, r: Result<()>) -> Result<()> {
+    match r {
+        Err(e) if conn::is_permanent(&e) => {
+            tracing::warn!(error = format!("{e:#}"), "{what} refused");
+            Ok(())
+        }
+        r => r,
+    }
+}
+
+/// Runs the highest priority tier: direct requests, then ops, then wanted bodies, then syncs.
 async fn run_queue(w: &mut sync::Worker, q: &mut Queue, events: &broadcast::Sender<ServerMsg>) -> Result<()> {
-    if !q.fetches.is_empty() {
-        for (id, section, reply) in std::mem::take(&mut q.fetches) {
-            match w.fetch_section(id, section.as_deref()).await {
-                Ok(v) => drop(reply.send(Ok(v))),
-                Err(e) if conn::is_permanent(&e) => drop(reply.send(Err(e))),
-                Err(e) => {
-                    let _ = reply.send(Err(anyhow!("{e:#}")));
-                    return Err(e);
-                }
+    if !q.direct.is_empty() {
+        for j in std::mem::take(&mut q.direct) {
+            match j {
+                Job::Fetch { message_id, section, reply } => answer(reply, w.fetch_section(message_id, section.as_deref()).await)?,
+                Job::Append { path, flags, data, reply } => answer(reply, w.append(&path, &flags, &data).await)?,
+                Job::Expunge { path, uid } => tolerate("expunge", w.expunge_uid(&path, uid).await)?,
+                Job::Flag { message_id, bit, flag } => tolerate("flag", w.add_flag(message_id, bit, flag).await)?,
+                _ => {}
             }
         }
     } else if q.ops {
