@@ -73,6 +73,7 @@ async fn session(mut sock: WebSocket, st: &Arc<AppState>, id: u64) -> Result<()>
                         };
                     }
                     ClientMsg::Refresh { folder } => {
+                        tracing::debug!(folder, "refresh requested");
                         let _ = st.engine.jobs.send(Job::SyncFolder(folder));
                     }
                     ClientMsg::WantBodies { ids } => {

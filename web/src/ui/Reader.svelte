@@ -12,7 +12,7 @@
   import ShieldCheck from '@lucide/svelte/icons/shield-check'
   import Star from '@lucide/svelte/icons/star'
   import Trash from '@lucide/svelte/icons/trash'
-  import { untrack } from 'svelte'
+  import { tick as nextTick, untrack } from 'svelte'
   import { compose, openReply } from '../lib/compose.svelte'
   import { addRule } from '../lib/images'
   import { flags, type MessageHeader } from '../lib/proto'
@@ -64,6 +64,7 @@
   let rules = $state({ addrs: [] as string[], domains: [] as string[] })
   let hoverUrl = $state<string | null>(null)
   let menu = $state(false)
+  let msgCursor = -1
   let scroller: HTMLDivElement
   let shift = $state(0)
   const swiper = swipe(
@@ -102,6 +103,7 @@
       known = new Set()
       expanded = new Set()
       unfolded = false
+      msgCursor = -1
     }
     view = v
     if (!v) return
@@ -139,6 +141,19 @@
     const msg = m ?? view?.messages[view.messages.length - 1]
     if (!msg) return
     await openReply(kind, msg, await store.body(msg.id), threadId)
+  }
+
+  /** `n` / `p`: expand the next or previous message and scroll to it. Starts from the newest. */
+  export async function stepMessage(delta: number) {
+    const msgs = view?.messages
+    if (!msgs?.length) return
+    msgCursor = Math.min(msgs.length - 1, Math.max(0, (msgCursor < 0 ? msgs.length - 1 : msgCursor) + delta))
+    const id = msgs[msgCursor].id
+    expanded = new Set(expanded).add(id)
+    await nextTick()
+    // Every segment renders exactly one element, in order.
+    const at = segments.findIndex((s) => s.kind === 'msg' && s.m.id === id)
+    scroller.querySelector('.thread')?.children[at]?.scrollIntoView({ block: 'nearest' })
   }
 
   function toggle(id: number) {
@@ -266,6 +281,7 @@
     {/if}
   </header>
 
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
     class="scroll"
     bind:this={scroller}

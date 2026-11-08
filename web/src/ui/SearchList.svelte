@@ -25,6 +25,7 @@
   let selected = $state.raw(new Set<number>())
   let anchor = -1
   let prefetchTimer: ReturnType<typeof setTimeout> | undefined
+  const FAB_ROOM = 88
   const now = Date.now()
 
   const rows = $derived(search.rows)
@@ -184,7 +185,7 @@
 </script>
 
 <div class="list" bind:this={viewport} role="listbox" tabindex="-1">
-  <div class="spacer" style="height: {total * rowH}px">
+  <div class="spacer" style="height: {total * rowH + (compact ? FAB_ROOM : 0)}px">
     {#each rows as r, i (r.row.id)}
       <ThreadRowView
         row={r.row}

@@ -70,7 +70,7 @@ const handlers: Record<string, (...a: any[]) => unknown> = {
   body: (id: number) => sync.body(id),
   prefetchThreads: (ids: number[]) => sync.prefetchThreads(ids),
   view: (folder: number | null) => sync.view(folder),
-  refresh: (folder: number) => sync.refresh(folder),
+  refresh: (folder: number | null) => sync.refresh(folder),
   contacts: () => {
     const now = Date.now()
     if (!contactCache || now - contactCache.at > CONTACTS_TTL_MS) contactCache = { at: now, list: contacts(mail, now) }

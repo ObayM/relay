@@ -14,6 +14,7 @@
   const HEADER_H = 32
   const OVERSCAN = 10
   const PULL_AT = 56
+  const FAB_ROOM = 88
   const PULL_MAX = 80
 
   interface Group {
@@ -457,7 +458,7 @@
       <RefreshCw size={18} strokeWidth={1.5} style="transform: rotate({pull * 4}deg); opacity: {Math.min(1, pull / PULL_AT)}" />
     </div>
   {/if}
-  <div class="spacer" style="height: {totalH}px">
+  <div class="spacer" style="height: {totalH + (compact ? FAB_ROOM : 0)}px">
     {#each items as it (it.key)}
       {#if it.kind === 'h'}
         <div class="hdr" style="transform: translateY({it.top}px); height: {HEADER_H}px">{it.label}</div>

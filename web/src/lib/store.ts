@@ -264,8 +264,8 @@ export class Store {
     return this.call<void>('view', folder)
   }
 
-  /** False when there's no socket to ask the server with. */
-  refresh(folder: number) {
+  /** Asks the server to sync the folder now and pulls the change log; false when offline. */
+  refresh(folder: number | null = null) {
     return this.call<boolean>('refresh', folder)
   }
 

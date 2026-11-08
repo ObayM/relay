@@ -201,15 +201,21 @@
     padding: 8px 96px 8px 0;
     text-align: left;
   }
-  @media (max-width: 899px) {
-    .head {
-      padding-right: 140px;
-    }
-  }
   .head .who {
     flex: 1;
     min-width: 0;
     font-weight: 600;
+  }
+  @media (max-width: 899px) {
+    .head {
+      padding-right: 0;
+    }
+    .head .who {
+      flex-basis: 100%;
+      min-height: 28px;
+      padding-right: 136px;
+      overflow-wrap: anywhere;
+    }
   }
   .addr {
     font-weight: 400;

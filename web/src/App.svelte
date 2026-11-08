@@ -10,11 +10,14 @@
   import { closeSession, compose, initCompose, openDraftMessage, openNew } from './lib/compose.svelte'
   import { loadFirstFrame, watchInbox } from './lib/firstframe'
   import { getPref, readerMode, setPref, splitFraction, type ReaderMode } from './lib/prefs'
+  import { bodyHtml, parseLaunch } from './lib/mailto'
+  import type { Ctx } from './lib/palette'
   import { navigate, route } from './lib/router.svelte'
-  import { clearSearch, initSearch, rememberQuery, search } from './lib/search.svelte'
+  import { clearSearch, initSearch, rememberQuery, search, setQuery } from './lib/search.svelte'
+  import { createMatcher, type ShortcutId } from './lib/shortcuts'
   import { redirectToLogin, store } from './lib/store'
   import type { FolderRow, SyncStatus } from './lib/types'
-  import { showToast, undo } from './lib/undo.svelte'
+  import { showToast, toast, undo } from './lib/undo.svelte'
   import Confirm from './ui/Confirm.svelte'
   import FolderPicker from './ui/FolderPicker.svelte'
   import PhoneBar from './ui/PhoneBar.svelte'
@@ -43,8 +46,10 @@
   let content: HTMLElement | undefined = $state()
   let moveIds = $state<number[] | null>(null)
   let deleteIds = $state<number[] | null>(null)
-  let starPrefix = false
-  let starTimer: ReturnType<typeof setTimeout> | undefined
+  let gotoOpen = $state(false)
+  let sheetOpen = $state(false)
+  let paletteCtx = $state<Ctx | null>(null)
+  const matcher = createMatcher()
 
   const inboxId = $derived(folders.find((f) => f.role === 'inbox')?.id ?? null)
   const folderId = $derived(route.folder === 'inbox' ? inboxId : route.folder)
@@ -69,6 +74,7 @@
     initCompose()
     initSearch()
     void reloadFolders()
+    launch()
     fetch('/api/v1/me', { headers: { 'X-Requested-With': 'XMLHttpRequest' }, credentials: 'same-origin' })
       .then((r) => {
         if (r.status === 401) redirectToLogin()
@@ -114,6 +120,17 @@
     if (last) void openDraftMessage(last.id)
   }
 
+  function launch() {
+    const l = parseLaunch(location.pathname, location.search)
+    if (!l) return
+    history.replaceState({ folder: 'inbox' }, '', '/inbox')
+    if (l.kind === 'compose') {
+      const m = l.mailto
+      void openNew(m?.to ?? [], m ? { cc: m.cc, bcc: m.bcc, subject: m.subject, body: bodyHtml(m.body) } : {})
+    } else if (l.q) setQuery(l.q)
+    else bar?.focus()
+  }
+
   function openThread(id: number) {
     if (searching) rememberQuery(search.q)
     else if (folderRole === 'drafts') {
@@ -157,103 +174,102 @@
     if (ids.length) deleteIds = ids
   }
 
-  function selectKey(key: string) {
-    if (key === 'a') void cur?.selectAll()
-    else if (key === 'u') void cur?.selectAll(true)
-    else if (key === 'n') cur?.clearSelection()
-    else return false
-    return true
+  function goTo(id: number) {
+    if (searching) clearSearch()
+    selectFolder(id)
+  }
+
+  function goRole(role: string) {
+    const f = folders.find((x) => x.role === role)
+    if (!f) return false
+    goTo(f.id)
+  }
+
+  function openPalette() {
+    paletteCtx = {
+      folders,
+      narrow,
+      hasTarget: (cur?.targetIds().length ?? 0) > 0,
+      hasThread: open,
+      starOp: cur?.starOp() ?? 'star',
+      junk: !searching && folderRole === 'spam',
+      sidebarOpen: narrow ? drawer : sidebarOpen,
+      mode,
+    }
+  }
+
+  const replyTo = (kind: 'reply' | 'reply_all' | 'forward') => {
+    if (!open) return false
+    void reader?.startReply(kind)
+  }
+
+  // A command returning false did nothing, so its key keeps its browser default.
+  const commands: Partial<Record<ShortcutId, () => boolean | void>> = {
+    next: () => cur?.move(1),
+    prev: () => cur?.move(-1),
+    next_msg: () => (open ? void reader?.stepMessage(1) : false),
+    prev_msg: () => (open ? void reader?.stepMessage(-1) : false),
+    open: () => cur?.openCursor(),
+    back: () => {
+      if (drawer) drawer = false
+      else if (open) closeThread()
+      else if (searching) clearSearch()
+      else return false
+    },
+    search: () => bar?.focus(),
+    archive: () => cur?.act('archive'),
+    trash: () => askTrash(),
+    spam: () => cur?.act(!searching && folderRole === 'spam' ? 'not_spam' : 'spam'),
+    star: () => cur?.act(cur.starOp()),
+    read: () => cur?.act('read'),
+    unread: () => cur?.act('unread'),
+    move: () => askMove(),
+    reply: () => replyTo('reply'),
+    reply_all: () => replyTo('reply_all'),
+    forward: () => replyTo('forward'),
+    undo: () => void undo(),
+    select: () => cur?.toggleSelect(),
+    extend: () => void cur?.extendSelect(),
+    select_all: () => void cur?.selectAll(),
+    select_none: () => cur?.clearSelection(),
+    select_unread: () => void cur?.selectAll(true),
+    go_inbox: () => (inboxId == null ? false : goTo(inboxId)),
+    go_drafts: () => goRole('drafts'),
+    go_sent: () => goRole('sent'),
+    go_archive: () => goRole('archive'),
+    go_folder: () => (gotoOpen = true),
+    compose: () => void openNew(),
+    sidebar: () => toggleSidebar(),
+    refresh: () =>
+      void store.refresh(folderId).then((ok) => {
+        if (!toast.current) showToast(ok ? 'Up to date' : 'Offline: showing saved mail', { ms: 1500 })
+      }),
+    help: () => (sheetOpen = true),
   }
 
   function onKey(e: KeyboardEvent) {
-    if (e.ctrlKey || e.metaKey || e.altKey || moveIds || deleteIds || (compose.session && !inlineHere)) return
     const t = e.target as HTMLElement
+    const overlay = moveIds || deleteIds || gotoOpen || sheetOpen
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.key === 'k' || e.key === 'p')) {
+      // In the composer body Ctrl+K inserts a link.
+      if (overlay || e.defaultPrevented || t.closest('[contenteditable="true"]')) return
+      e.preventDefault()
+      if (paletteCtx) paletteCtx = null
+      else openPalette()
+      return
+    }
+    if (e.ctrlKey || e.metaKey || e.altKey || e.key === 'Shift' || overlay || paletteCtx || (compose.session && !inlineHere)) return
     if (t.closest('input, textarea, select, [contenteditable="true"], .composer')) return
     if (e.key === 'Escape' && selected) {
+      matcher.reset()
       cur?.clearSelection()
       e.preventDefault()
       return
     }
-    if (starPrefix) {
-      starPrefix = false
-      clearTimeout(starTimer)
-      if (selectKey(e.key)) e.preventDefault()
-      return
-    }
-    switch (e.key) {
-      case 'j':
-        cur?.move(1)
-        break
-      case 'k':
-        cur?.move(-1)
-        break
-      case 'o':
-        cur?.openCursor()
-        break
-      case 'Enter':
-        if (t.closest('button, a, summary')) return
-        cur?.openCursor()
-        break
-      case 'e':
-        cur?.act('archive')
-        break
-      case '#':
-      case 'Delete':
-        askTrash()
-        break
-      case '!':
-        cur?.act(!searching && folderRole === 'spam' ? 'not_spam' : 'spam')
-        break
-      case 's':
-        cur?.act(cur.starOp())
-        break
-      case 'I':
-        cur?.act('read')
-        break
-      case 'U':
-        cur?.act('unread')
-        break
-      case 'v':
-        askMove()
-        break
-      case 'z':
-        void undo()
-        break
-      case 'c':
-        void openNew()
-        break
-      case '/':
-        bar?.focus()
-        break
-      case 'r':
-      case 'a':
-      case 'f':
-        if (!open) return
-        void reader?.startReply(e.key === 'r' ? 'reply' : e.key === 'a' ? 'reply_all' : 'forward')
-        break
-      case 'x':
-        cur?.toggleSelect()
-        break
-      case 'X':
-        void cur?.extendSelect()
-        break
-      case '*':
-        starPrefix = true
-        starTimer = setTimeout(() => (starPrefix = false), 1500)
-        break
-      case 'u':
-      case 'Escape':
-        if (drawer) drawer = false
-        else if (open) closeThread()
-        else if (searching) clearSearch()
-        else return
-        break
-      case '[':
-        toggleSidebar()
-        break
-      default:
-        return
-    }
+    if (e.key === 'Enter' && t.closest('button, a, summary')) return
+    const hit = matcher.feed(e.key, e.timeStamp)
+    if (hit.kind === 'none') return
+    if (hit.kind === 'match' && commands[hit.id]?.() === false) return
     e.preventDefault()
   }
 
@@ -393,6 +409,39 @@
         cur?.act('move', { ids, folderId: f.id, name: f.name })
       }}
     />
+  {/if}
+
+  {#if gotoOpen}
+    <FolderPicker
+      {folders}
+      exclude={null}
+      label="Go to"
+      onClose={() => (gotoOpen = false)}
+      onPick={(f) => {
+        gotoOpen = false
+        goTo(f.id)
+      }}
+    />
+  {/if}
+
+  {#if paletteCtx}
+    {#await import('./ui/Palette.svelte') then { default: Palette }}
+      <Palette
+        ctx={paletteCtx}
+        onRun={(id) => commands[id]?.()}
+        onGo={goTo}
+        onOpen={openThread}
+        onSidebar={toggleSidebar}
+        onMode={setMode}
+        onClose={() => (paletteCtx = null)}
+      />
+    {/await}
+  {/if}
+
+  {#if sheetOpen}
+    {#await import('./ui/ShortcutSheet.svelte') then { default: Sheet }}
+      <Sheet onClose={() => (sheetOpen = false)} />
+    {/await}
   {/if}
 
   {#if deleteIds}

@@ -76,9 +76,22 @@ export class Sync {
     this.send({ t: 'view', folder })
   }
 
-  refresh(folder: number) {
-    if (!this.socketOpen()) return false
-    this.send({ t: 'refresh', folder })
+  /** Asks relayd to sync the folder now (it answers through the change log), pulls the log, and retries a dead socket at once. */
+  async refresh(folder: number | null) {
+    if (this.stopped || this.booting) return false
+    if (!this.socketOpen()) {
+      this.attempts = 0
+      clearTimeout(this.retryTimer)
+      await this.boot(false)
+      return this.socketOpen()
+    }
+    const f = folder ?? this.folderView
+    if (f != null) this.send({ t: 'refresh', folder: f })
+    try {
+      await this.catchUpRest()
+    } catch {
+      // the socket keeps delivering whatever this missed
+    }
     return true
   }
 
