@@ -43,7 +43,8 @@ export function asFrom(i: Identity): IdentityChoice {
   return { from: { name: i.name, addr: i.addr }, signature: i.signature_html, catchAll: false }
 }
 
-export function pickIdentity(identities: Identity[], original: { to: Addr[]; cc: Addr[] } | null): IdentityChoice {
+/** PLAN 7.22: an identity it was sent to, else (when `catchAll`) the address it was sent to if it's on one of your domains, else the default. */
+export function pickIdentity(identities: Identity[], original: { to: Addr[]; cc: Addr[] } | null, catchAll = true): IdentityChoice {
   const def = defaultIdentity(identities)
   if (!def) return { from: { name: null, addr: '' }, signature: null, catchAll: false }
   if (!original) return asFrom(def)
@@ -52,8 +53,7 @@ export function pickIdentity(identities: Identity[], original: { to: Addr[]; cc:
     const hit = identities.find((i) => i.addr.toLowerCase() === a.addr.toLowerCase())
     if (hit) return asFrom(hit)
   }
-  const dom = domainOf(def.addr)
-  const caught = seen.find((a) => domainOf(a.addr) === dom)
+  const caught = catchAll ? seen.find((a) => isOwn(a.addr, identities)) : undefined
   if (caught) return { from: { name: def.name, addr: caught.addr }, signature: def.signature_html, catchAll: true }
   return asFrom(def)
 }
@@ -131,8 +131,8 @@ export function forwardAttachments(m: MessageHeader, body: Body | null): DraftAt
     .map((p) => ({ message_id: m.id, section: p.section, filename: p.filename ?? `part-${p.section}`, mime: p.mime, size: p.size }))
 }
 
-export function buildCompose(kind: Exclude<ComposeKind, 'new'>, m: MessageHeader, body: Body | null, identities: Identity[]): ComposeInit {
-  const choice = m.from && isOwn(m.from.addr, identities) ? fromAddr(m.from.addr, identities) : pickIdentity(identities, m)
+export function buildCompose(kind: Exclude<ComposeKind, 'new'>, m: MessageHeader, body: Body | null, identities: Identity[], catchAll = true): ComposeInit {
+  const choice = m.from && isOwn(m.from.addr, identities) ? fromAddr(m.from.addr, identities) : pickIdentity(identities, m, catchAll)
   if (kind === 'forward') {
     return {
       kind,

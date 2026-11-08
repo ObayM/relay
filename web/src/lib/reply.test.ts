@@ -64,6 +64,13 @@ describe('pickIdentity', () => {
     expect(c.catchAll).toBe(true)
   })
 
+  it('catches addresses on any identity domain, unless that rule is off', () => {
+    expect(pickIdentity(ids, msg({ to: [{ name: null, addr: 'sales@other.com' }] })).from.addr).toBe('sales@other.com')
+    const off = pickIdentity(ids, msg({ to: [{ name: null, addr: 'shop@obayy.dev' }] }), false)
+    expect(off.from.addr).toBe('me@obayy.dev')
+    expect(off.catchAll).toBe(false)
+  })
+
   it('falls back to the default identity', () => {
     const c = pickIdentity(ids, msg({ to: [{ name: null, addr: 'list@y.com' }] }))
     expect(c.from.addr).toBe('me@obayy.dev')

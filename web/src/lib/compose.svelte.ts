@@ -37,9 +37,12 @@ interface Sent {
   settled: Promise<void>
 }
 
-export const compose = $state<{ session: Session | null; identities: Identity[]; saved: 'idle' | 'pending' | 'saved' | 'local' }>({
+export type Settings = { reply_from_received: boolean }
+
+export const compose = $state<{ session: Session | null; identities: Identity[]; settings: Settings; saved: 'idle' | 'pending' | 'saved' | 'local' }>({
   session: null,
   identities: [],
+  settings: { reply_from_received: true },
   saved: 'idle',
 })
 
@@ -82,19 +85,36 @@ export function initCompose() {
 export async function ensureIdentities(): Promise<Identity[]> {
   if (!compose.identities.length) {
     const raw = await store.getMeta(IDENTITIES_KEY)
-    if (raw) compose.identities = JSON.parse(raw) as Identity[]
+    if (raw) {
+      const saved = JSON.parse(raw) as Identity[] | { identities: Identity[]; settings: Settings }
+      if (Array.isArray(saved)) compose.identities = saved
+      else Object.assign(compose, saved)
+    }
   }
   if (Date.now() - identitiesAt > IDENTITIES_TTL_MS) {
-    const fresh = request('GET', '/api/v1/identities').then(async (res) => {
+    const fresh = Promise.all([request('GET', '/api/v1/identities'), request('GET', '/api/v1/settings')]).then(async ([res, set]) => {
       if (!res.ok) return
       compose.identities = (await res.json()) as Identity[]
+      if (set.ok) compose.settings = (await set.json()) as Settings
       identitiesAt = Date.now()
-      void store.setMeta(IDENTITIES_KEY, JSON.stringify(compose.identities))
+      saveIdentities()
     })
     if (compose.identities.length) fresh.catch(() => {})
     else await fresh.catch(() => {})
   }
   return compose.identities
+}
+
+function saveIdentities() {
+  void store.setMeta(IDENTITIES_KEY, JSON.stringify({ identities: compose.identities, settings: compose.settings }))
+}
+
+/** After an edit in the Identities dialog: the server answers with the full list. */
+export function setIdentities(list: Identity[], settings?: Settings) {
+  compose.identities = list
+  if (settings) compose.settings = settings
+  identitiesAt = Date.now()
+  saveIdentities()
 }
 
 export function register(api: LiveApi): () => void {
@@ -133,7 +153,7 @@ export async function openNew(to: Addr[] = [], init: { cc?: Addr[]; bcc?: Addr[]
 export async function openReply(kind: Exclude<ComposeKind, 'new'>, m: MessageHeader, body: Body | null, threadId: number | null) {
   const ids = await needIdentities()
   if (!ids) return
-  const c = buildCompose(kind, m, body, ids)
+  const c = buildCompose(kind, m, body, ids, compose.settings.reply_from_received)
   const parts: DocParts = { body: '', signature: c.signature, quote: c.quote }
   const draft = blankDraft({
     reply_to: c.replyTo,

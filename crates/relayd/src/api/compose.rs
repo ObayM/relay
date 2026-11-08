@@ -7,7 +7,7 @@ use axum::{
     response::Response,
     routing::{get, post, put},
 };
-use relay_proto::{Addr, Draft, DraftAttachment, Identity, OutboxItem, SendRequest, Upload};
+use relay_proto::{Addr, Draft, DraftAttachment, OutboxItem, SendRequest, Upload};
 use rusqlite::{Connection, OptionalExtension, params};
 use tokio::io::AsyncWriteExt;
 
@@ -21,7 +21,6 @@ const MAX_UPLOAD: usize = 50 * 1024 * 1024;
 
 pub fn routes() -> Router<Arc<AppState>> {
     Router::new()
-        .route("/identities", get(identities))
         .route("/drafts", get(list_drafts))
         .route("/drafts/{id}", get(get_draft).put(put_draft).delete(delete_draft))
         .route("/drafts/{id}/close", post(close_draft))
@@ -55,7 +54,7 @@ fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
-fn valid_addr(a: &str) -> bool {
+pub(super) fn valid_addr(a: &str) -> bool {
     let Some((local, domain)) = a.rsplit_once('@') else { return false };
     !local.is_empty()
         && domain.contains('.')
@@ -63,29 +62,9 @@ fn valid_addr(a: &str) -> bool {
         && a.bytes().all(|b| b.is_ascii_graphic() && !b"<>,;\"()[]\\".contains(&b))
 }
 
-async fn state<T: Send + 'static>(st: &Arc<AppState>, f: impl FnOnce(&Connection) -> anyhow::Result<T> + Send + 'static) -> ApiResult<T> {
+pub(super) async fn state<T: Send + 'static>(st: &Arc<AppState>, f: impl FnOnce(&Connection) -> anyhow::Result<T> + Send + 'static) -> ApiResult<T> {
     let db = st.db.clone();
     Ok(tokio::task::spawn_blocking(move || f(&db.state())).await??)
-}
-
-async fn identities(State(st): St) -> ApiResult<Json<Vec<Identity>>> {
-    let v = state(&st, |c| {
-        let mut q = c.prepare("SELECT id, addr, name, signature_html, is_default FROM identities ORDER BY sort, id")?;
-        let v = q
-            .query_map([], |r| {
-                Ok(Identity {
-                    id: r.get(0)?,
-                    addr: r.get(1)?,
-                    name: r.get(2)?,
-                    signature_html: r.get(3)?,
-                    is_default: r.get::<_, Option<i64>>(4)?.unwrap_or(0) != 0,
-                })
-            })?
-            .collect::<rusqlite::Result<_>>()?;
-        Ok(v)
-    })
-    .await?;
-    Ok(Json(v))
 }
 
 fn draft_row(json: String, updated_at: i64) -> anyhow::Result<Draft> {
@@ -328,10 +307,10 @@ fn validate(st: &AppState, d: &Draft) -> ApiResult<()> {
     if !valid_id(&d.id) {
         return Err(AppError::bad("bad draft id"));
     }
-    let domain = send::domain(&st.cfg).to_ascii_lowercase();
     let from = d.from.addr.to_ascii_lowercase();
-    if !valid_addr(&from) || !from.ends_with(&format!("@{domain}")) {
-        return Err(AppError::bad(format!("From must be an address on {domain}")));
+    let own = super::identities::own_domains(&st.db.state(), send::domain(&st.cfg)).map_err(AppError::from)?;
+    if !valid_addr(&from) || !own.iter().any(|dom| from.rsplit_once('@').is_some_and(|(_, d)| d == dom)) {
+        return Err(AppError::bad(format!("From must be an address on {}", own.join(" or "))));
     }
     let rcpts: Vec<&Addr> = d.to.iter().chain(&d.cc).chain(&d.bcc).collect();
     if rcpts.is_empty() {
