@@ -88,6 +88,8 @@ function load(mail: MailDb, specs: Spec[]) {
     })
   }
   mail.applySnapshotPage({ cursor: 1, next_page: null, folders: FOLDERS, threads, messages })
+  mail.finishSnapshot(1)
+  while (mail.backfillFts()) {}
 }
 
 let mail: MailDb
@@ -128,11 +130,20 @@ describe('local search', () => {
     expect(ids('invoice -"october"')).toEqual([5])
   })
 
-  it('treats LIKE wildcards in the query literally', () => {
-    expect(ids('100%', 50)).toEqual([9])
-    expect(ids('a_b')).toEqual([9])
-    expect(ids('%')).toEqual([9])
-    expect(ids('_')).toEqual([9])
+  it('strips punctuation and FTS syntax from the query', () => {
+    expect(() => ids('NEAR(a b) "x" * : ^col -"')).not.toThrow()
+    expect(ids('%')).toEqual([])
+    expect(ids('100%', 50)).toContain(9)
+  })
+
+  it('keeps the index in step with thread updates and deletes', () => {
+    const t = { id: 2, subject: 'Dinner on Friday?', snippet: 'pizza', first_date: now, last_date: now, participants: [addr('bob@acme.io', 'Bob')], message_count: 1, unread_count: 0, starred: false, has_attachments: false, folders: [{ folder_id: INBOX, sort_date: now, count: 1, unread: 0 }] }
+    mail.applyChanges([{ kind: 'thread', id: 2, data: t }], 2)
+    expect(ids('friday')).toEqual([2])
+    expect(ids('sunday')).toEqual([])
+    expect(ids('from:bob')).toEqual([2])
+    mail.applyChanges([{ kind: 'thread', id: 2, data: null }], 3)
+    expect(ids('friday')).toEqual([])
   })
 
   it('supports OR', () => {
@@ -256,17 +267,18 @@ describe('buildLocalSearch', () => {
   it('binds values instead of inlining them', () => {
     const b = build(`from:"x'; drop table threads; --"`)!
     expect(b.sql).not.toContain('drop table')
-    expect(b.binds).toContain("%x'; drop table threads; --%")
+    expect(b.binds[0]).toBe('sender : ("x drop table threads")')
   })
 
-  it('escapes wildcards in binds', () => {
-    expect(build('50%_')!.binds.slice(0, 4)).toEqual(['%50\\%\\_%', '%50\\%\\_%', '%50\\%\\_%', '%50\\%\\_%'])
+  it('turns words into FTS prefix terms', () => {
+    expect(build('50%_ Ali')!.binds[0]).toBe('("50"*) AND ("ali"*)')
+    expect(build('"pull request"')!.binds[0]).toBe('"pull request"')
   })
 
   it('groups OR terms and ANDs the rest', () => {
     const b = build('a OR b c')!
-    expect(b.sql).toContain(') or (')
-    expect(b.binds).toHaveLength(3 * 4 + 2 + 1)
+    expect(b.sql).toContain(') or t.id in (')
+    expect(b.binds).toHaveLength(3 + 2 + 1)
   })
 
   it('adds the spam/trash exclusion only without a usable in:', () => {
@@ -279,9 +291,9 @@ describe('buildLocalSearch', () => {
     expect(build('x -in:archive')!.sql).toContain('folder_id not in')
   })
 
-  it('ends with the limit and a newest-first order', () => {
+  it('pages newest first with the limit as the last bind', () => {
     const b = build('x')!
-    expect(b.sql).toMatch(/order by sort_date desc, t\.id desc limit \?$/)
+    expect(b.sql).toMatch(/order by d desc, t\.id desc limit \?\)/)
     expect(b.binds[b.binds.length - 1]).toBe(50)
   })
 })

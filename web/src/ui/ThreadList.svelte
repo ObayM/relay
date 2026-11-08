@@ -146,6 +146,8 @@
     const f = folder
     const t = Date.now()
     const buckets = dateBuckets(t)
+    // Near the top the first chunk is almost certainly needed, so ask for it alongside the counts.
+    const head = scrollTop < (CHUNK * rowH) / 2 ? store.threads(f, 0, CHUNK) : null
     const counts = await store.groups(f, buckets)
     const next = layout(
       counts.filter((c) => c.count > 0).map((c) => ({ ...c, label: '' })),
@@ -154,7 +156,7 @@
     const [a, b] = visibleRows(next, scrollTop, height, rowH)
     const chunks: number[] = []
     for (let c = Math.floor(a / CHUNK); c <= Math.floor(b / CHUNK); c++) chunks.push(c)
-    const fetched = await Promise.all(chunks.map((c) => store.threads(f, c * CHUNK, CHUNK)))
+    const fetched = await Promise.all(chunks.map((c) => (c === 0 && head ? head : store.threads(f, c * CHUNK, CHUNK))))
     if (my !== gen) return
     pending.clear()
     now = t

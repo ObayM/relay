@@ -1,4 +1,4 @@
-import type { Addr, Draft, Folder, MessageHeader, OutboxItem, SendRequest, Thread } from './proto'
+import type { Addr, Body, Draft, Folder, MessageHeader, OutboxItem, SendRequest, Thread } from './proto'
 
 export interface Invalidation {
   tables: string[]
@@ -31,6 +31,8 @@ export interface LocalSearch {
 export interface ThreadView {
   thread: Thread
   messages: MessageHeader[]
+  /** Cached bodies of the messages the reader opens expanded (unread and the newest), sent along to save a round trip. */
+  bodies?: Body[]
 }
 
 export type FolderRow = Folder

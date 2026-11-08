@@ -1,5 +1,5 @@
 import sqlite3InitModule, { type Database, type Sqlite3Static } from '@sqlite.org/sqlite-wasm'
-import type { Draft, SendRequest } from '../lib/proto'
+import type { Body, Draft, SendRequest } from '../lib/proto'
 import type { ActRequest, BucketRange, Contact, WorkerEvent } from '../lib/types'
 import { contacts } from './contacts'
 import { deleteDraft, dirtyDrafts, dropQueuedSend, getDraft, markClean, putDraft, queueSend, queuedSends } from './drafts'
@@ -51,9 +51,29 @@ async function init(opts: { phone: boolean }) {
   if (!mail.getMeta('device')) mail.setMeta('device', crypto.randomUUID())
   sync = new Sync(mail, emit, persistent)
   sync.start()
+  ftsTimer = setInterval(pumpFts, 2000)
   serving = true
   bus.postMessage({ t: 'ready', leader: leaderId })
   return { persistent }
+}
+
+let pumping = false
+let ftsTimer: ReturnType<typeof setInterval> | undefined
+// Builds the search index in small batches so reads and sync keep getting turns.
+function pumpFts() {
+  if (pumping || !mail) return
+  pumping = true
+  const step = () => {
+    let more = false
+    try {
+      more = !!mail && mail.backfillFts()
+    } catch (e) {
+      console.warn('relay: search index backfill failed', e)
+    }
+    if (more) setTimeout(step, 0)
+    else pumping = false
+  }
+  step()
 }
 
 const handlers: Record<string, (...a: any[]) => unknown> = {
@@ -66,7 +86,16 @@ const handlers: Record<string, (...a: any[]) => unknown> = {
     mail.threadIdsAround(folder, index, before, after),
   threadIds: (folder: number, unreadOnly: boolean) => mail.threadIds(folder, unreadOnly),
   act: (req: ActRequest) => sync.act(req),
-  thread: (id: number) => mail.thread(id),
+  thread: (id: number) => {
+    const v = mail.thread(id)
+    if (!v) return v
+    const last = v.messages[v.messages.length - 1]
+    const bodies = v.messages
+      .filter((m) => m === last || (m.flags & 1) === 0)
+      .map((m) => mail.body(m.id))
+      .filter((b): b is Body => !!b)
+    return { ...v, bodies }
+  },
   body: (id: number) => sync.body(id),
   prefetchThreads: (ids: number[]) => sync.prefetchThreads(ids),
   view: (folder: number | null) => sync.view(folder),
@@ -91,6 +120,7 @@ const handlers: Record<string, (...a: any[]) => unknown> = {
   status: () => sync.status(),
   close: () => {
     serving = false
+    clearInterval(ftsTimer)
     bus.close()
     sync?.stop()
     mail?.close()

@@ -1,12 +1,24 @@
 import type { SqlValue } from '@sqlite.org/sqlite-wasm'
 import { parseDate, parseSize, parseSpan, tokenize, type OpToken, type Token, type WordToken } from '../lib/query'
 import type { FolderRow, FoundRow, LocalSearch } from '../lib/types'
+import { ftsTerms } from './fts'
 import { threadRow, type MailDb } from './mail'
 
 interface Pred {
   sql: string
   binds: SqlValue[]
+  /** FTS expression for a positive index term; these are merged and capped in buildLocalSearch. */
+  match?: string
 }
+
+// Broad prefixes ("ka", "inv") can hit most of the mailbox; sorting them all by date costs ~2 µs a hit in wasm.
+// Newest thread ids first is close to newest mail first, which is what type-ahead needs.
+const FTS_CAP = 2000
+const capped = (match: string): Pred => ({
+  sql: `t.id in (select rowid from threads_fts where threads_fts match ? order by rowid desc limit ${FTS_CAP})`,
+  binds: [match],
+  match,
+})
 
 export interface SearchCtx {
   folders: Pick<FolderRow, 'id' | 'role' | 'name' | 'path'>[]
@@ -43,14 +55,15 @@ function someRecipient(field: string, term: string): Pred {
   }
 }
 
-function text(t: WordToken): Pred {
-  const l = like(t.text)
-  const person = `(${matches("json_extract(j.value, '$.addr')")} or ${matches("json_extract(j.value, '$.name')")})`
-  return {
-    sql: `(${matches('t.subject')} or ${matches('t.snippet')} or exists (select 1 from json_each(t.participants) j where ${person}))`,
-    binds: [l, l, l, l],
-  }
+// Prefix words or a phrase against the thread index, optionally inside one column; null when nothing is searchable.
+function fts(text: string, phrase: boolean, column?: 'subject' | 'sender' | 'tos' | 'ccs'): Pred | null {
+  const terms = ftsTerms(text, phrase)
+  if (!terms) return null
+  const match = column ? `${column} : (${terms})` : terms
+  return { sql: 't.id in (select rowid from threads_fts where threads_fts match ?)', binds: [match], match }
 }
+
+const text = (t: WordToken) => fts(t.text, t.kind === 'phrase')
 
 function folderIds(v: string, ctx: SearchCtx): number[] {
   const w = v.toLowerCase()
@@ -66,16 +79,15 @@ function operator(t: OpToken, ctx: SearchCtx): Pred | null {
   const v = t.value
   switch (t.key) {
     case 'from':
-      return someMessage(
-        `(${matches("json_extract(m.header, '$.from.addr')")} or ${matches("json_extract(m.header, '$.from.name')")})`,
-        [like(v), like(v)],
-      )
+      return fts(v, t.quoted, 'sender')
     case 'to':
+      return fts(v, t.quoted, 'tos')
     case 'cc':
+      return fts(v, t.quoted, 'ccs')
     case 'bcc':
       return someRecipient(t.key, v)
     case 'subject':
-      return { sql: `(${matches('t.subject')})`, binds: [like(v)] }
+      return fts(v, t.quoted, 'subject')
     case 'list':
       return someMessage(matches("json_extract(m.header, '$.list_id')"), [like(v)])
     case 'in': {
@@ -130,7 +142,8 @@ function predicate(t: Token, ctx: SearchCtx, ignored: string[]): Pred | null {
     ignored.push(t.raw)
     return null
   }
-  return t.neg ? { sql: `not (${p.sql})`, binds: p.binds } : p
+  if (t.neg) return { sql: `not (${p.sql})`, binds: p.binds }
+  return p.match ? capped(p.match) : p
 }
 
 export function buildLocalSearch(tokens: Token[], ctx: SearchCtx): LocalQuery | null {
@@ -151,6 +164,12 @@ export function buildLocalSearch(tokens: Token[], ctx: SearchCtx): LocalQuery | 
     orNext = false
   }
   if (!groups.length) return null
+  // ANDed index terms become one FTS query, so the cap applies to their intersection, not to each term.
+  const single = groups.filter((g) => g.length === 1 && g[0].match)
+  if (single.length > 1) {
+    const merged = capped(single.map((g) => `(${g[0].match})`).join(' AND '))
+    groups.splice(0, groups.length, [merged], ...groups.filter((g) => !single.includes(g)))
+  }
 
   const hidden = ctx.folders.filter((f) => f.role === 'spam' || f.role === 'trash').map((f) => f.id)
   const where = groups.map((g) => (g.length > 1 ? `(${g.map((p) => p.sql).join(' or ')})` : g[0].sql))
@@ -162,7 +181,10 @@ export function buildLocalSearch(tokens: Token[], ctx: SearchCtx): LocalQuery | 
     binds.push(...hidden)
   }
   return {
-    sql: `${SELECT} where ${where.join(' and ')} order by sort_date desc, t.id desc limit ?`,
+    // Pick the page of ids from narrow columns first; the wide rows and the home lookup are built for those only.
+    sql: `with hits as materialized (select t.id, coalesce(t.last_date, t.first_date, 0) as d from threads t
+      where ${where.join(' and ')} order by d desc, t.id desc limit ?)
+      ${SELECT} join hits h on h.id = t.id order by h.d desc, t.id desc`,
     binds: [...binds, ctx.limit],
     ignored,
   }

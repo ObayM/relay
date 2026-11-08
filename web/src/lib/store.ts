@@ -45,6 +45,7 @@ export class Store {
   private acc: Inval | null = null
   private frame = 0
   private rules: AllowRules | null = null
+  private bodies = new Map<number, Body>()
 
   constructor(private opts: { phone: boolean }) {}
 
@@ -241,11 +242,22 @@ export class Store {
     return this.call<ActResult | null>('act', req)
   }
 
-  thread(id: number) {
-    return this.call<ThreadView | null>('thread', id)
+  async thread(id: number) {
+    const v = await this.call<ThreadView | null>('thread', id)
+    if (v?.bodies) {
+      for (const b of v.bodies) this.bodies.set(b.id, b)
+      delete v.bodies
+      while (this.bodies.size > 20) this.bodies.delete(this.bodies.keys().next().value!)
+    }
+    return v
   }
 
   body(id: number) {
+    const b = this.bodies.get(id)
+    if (b) {
+      this.bodies.delete(id)
+      return Promise.resolve(b)
+    }
     return this.call<Body | null>('body', id)
   }
 

@@ -2,6 +2,7 @@ import type { Database, PreparedStatement, SqlValue } from '@sqlite.org/sqlite-w
 import type { Body, Change, Folder, MessageHeader, Snapshot, Thread } from '../lib/proto'
 import type { ActRequest, BucketRange, FolderRow, GroupCount, Invalidation, ThreadRow, ThreadView } from '../lib/types'
 import { Inv } from './inv'
+import { indexThreads } from './fts'
 import { act, rebase, rollback } from './ops'
 import { migrate } from './schema'
 
@@ -30,12 +31,20 @@ const WANT_BODY = `not exists (select 1 from bodies b where b.message_id = m.id)
 
 export class MailDb {
   private stmts = new Map<string, PreparedStatement>()
+  /** Threads whose search row is stale; rebuilt at the end of the write that touched them. */
+  private ftsDirty = new Set<number>()
+  private groupCache = new Map<string, { gen: number; counts: GroupCount[] }>()
 
   constructor(
     readonly db: Database,
     public bodyCap: number,
   ) {
     migrate(db)
+    // Any write to thread_folders (sync, optimistic ops, rollback) bumps this, which invalidates cached group counts.
+    db.exec(`create temp table if not exists tf_gen(n integer not null); insert into tf_gen select 0 where not exists (select 1 from tf_gen);
+      create temp trigger if not exists tf_gen_i after insert on main.thread_folders begin update tf_gen set n = n + 1; end;
+      create temp trigger if not exists tf_gen_u after update on main.thread_folders begin update tf_gen set n = n + 1; end;
+      create temp trigger if not exists tf_gen_d after delete on main.thread_folders begin update tf_gen set n = n + 1; end;`)
   }
 
   close() {
@@ -130,6 +139,8 @@ export class MailDb {
     inv.table(...MAIL_TABLES)
     this.db.transaction(() => {
       for (const t of MAIL_TABLES) this.run(`delete from ${t}`)
+      this.run("insert into threads_fts(threads_fts) values('delete-all')")
+      this.ftsDirty.clear()
       this.run("delete from meta where key = 'cursor'")
     })
     return inv.out()
@@ -178,9 +189,30 @@ export class MailDb {
       inv.folder(f.folder_id)
     }
     inv.thread(t.id)
+    this.ftsDirty.add(t.id)
+  }
+
+  private flushFts() {
+    if (!this.ftsDirty.size) return
+    indexThreads(this.db, this.ftsDirty)
+    this.ftsDirty.clear()
+  }
+
+  /** Indexes the next batch of threads after a snapshot or the v4 migration; true while more remain. */
+  backfillFts(batch = 500): boolean {
+    const from = this.getMeta('fts_backfill')
+    if (from == null || this.getMeta('cursor') == null) return false
+    const ids = this.ids('select id from threads where id > ? order by id limit ?', [Number(from), batch])
+    this.db.transaction(() => {
+      indexThreads(this.db, ids)
+      if (ids.length < batch) this.run("delete from meta where key = 'fts_backfill'")
+      else this.setMeta('fts_backfill', String(ids[ids.length - 1]))
+    })
+    return ids.length === batch
   }
 
   private putMessage(m: MessageHeader) {
+    if (m.thread_id != null) this.ftsDirty.add(m.thread_id)
     this.run(
       'insert or replace into messages(id, thread_id, folder_id, date, flags, body_ready, header) values(?, ?, ?, ?, ?, ?, ?)',
       [m.id, m.thread_id, m.folder_id, m.date, m.flags, m.body_ready ? 1 : 0, JSON.stringify(m)],
@@ -194,6 +226,9 @@ export class MailDb {
       for (const f of snap.folders) this.putFolder(f)
       for (const t of snap.threads) this.putThread(t, inv, false)
       for (const m of snap.messages) this.putMessage(m)
+      // Indexing every page made the first sync ~70% slower; backfillFts catches up once the snapshot is in.
+      this.ftsDirty.clear()
+      if (this.getMeta('fts_backfill') == null) this.setMeta('fts_backfill', '0')
       rebase(this, inv)
     })
     inv.threadIds.clear()
@@ -230,12 +265,14 @@ export class MailDb {
               for (const id of this.ids('select folder_id as id from thread_folders where thread_id = ?', [c.id])) inv.folder(id)
               this.run('delete from thread_folders where thread_id = ?', [c.id])
               this.run('delete from threads where id = ?', [c.id])
+              this.ftsDirty.add(c.id)
             }
             break
           case 'message': {
             inv.table('messages')
             const old = this.one('select thread_id as id, folder_id from messages where id = ?', [c.id])
             if (old) inv.thread(old.id as number | null)
+            if (old?.id != null) this.ftsDirty.add(old.id as number)
             if (c.data) {
               this.putMessage(c.data)
               inv.thread(c.data.thread_id)
@@ -259,6 +296,7 @@ export class MailDb {
           }
         }
       }
+      this.flushFts()
       this.setMeta('cursor', String(cursor))
       this.confirm(cursor, confirmed)
       rebase(this, inv)
@@ -341,6 +379,10 @@ export class MailDb {
 
   groups(folder: number, ranges: BucketRange[]): GroupCount[] {
     if (!ranges.length) return []
+    const key = `${folder}|${ranges.map((r) => `${r.key}:${r.lo}:${r.hi}`).join(',')}`
+    const gen = this.one('select n from tf_gen')!.n as number
+    const hit = this.groupCache.get(key)
+    if (hit && hit.gen === gen) return hit.counts
     const values = ranges.map(() => '(?, ?, ?)').join(', ')
     const rows = this.all(
       `with r(k, lo, hi) as (values ${values})
@@ -350,7 +392,10 @@ export class MailDb {
       [...ranges.flatMap((r) => [r.key, r.lo, r.hi]), folder],
     )
     const counts = new Map(rows.map((r) => [r.k as string, r.n as number]))
-    return ranges.map((r) => ({ key: r.key, count: counts.get(r.key) ?? 0 }))
+    const out = ranges.map((r) => ({ key: r.key, count: counts.get(r.key) ?? 0 }))
+    if (this.groupCache.size > 32) this.groupCache.clear()
+    this.groupCache.set(key, { gen, counts: out })
+    return out
   }
 
   threadIds(folder: number, unreadOnly: boolean): number[] {

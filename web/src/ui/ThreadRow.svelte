@@ -55,11 +55,18 @@
   let dragging = $state(false)
   let start: { x: number; y: number } | null = null
   let swallow = false
+  // The hover toolbar is only built for the row under the pointer; 4 icon buttons on every row made folder switches slow.
+  let hover = $state(false)
 
   function enter() {
     if (!row) return
     const id = row.id
     timer = setTimeout(() => onprefetch(id), 150)
+  }
+
+  function leave() {
+    clearTimeout(timer)
+    hover = false
   }
 
   function act(e: MouseEvent, op: string) {
@@ -140,8 +147,8 @@
     aria-selected={selected}
     style="transform: translateX({dx}px)"
     onclick={click}
-    onmouseenter={enter}
-    onmouseleave={() => clearTimeout(timer)}
+    onmouseenter={() => ((hover = true), enter())}
+    onmouseleave={leave}
     onpointerdown={down}
     onpointermove={move}
     onpointerup={up}
@@ -171,6 +178,7 @@
         {#if row.attach}<Paperclip size={16} strokeWidth={1.5} />{/if}
         {#if row.starred}<Star size={16} strokeWidth={1.5} class="star" />{/if}
         <span class="date">{row.date ? formatListDate(row.date, now) : ''}</span>
+        {#if hover}
         <span class="acts">
           <button aria-label="Archive" title="Archive (e)" onclick={(e) => act(e, 'archive')}><Archive size={16} strokeWidth={1.5} /></button>
           <button aria-label="Trash" title="Trash (#)" onclick={(e) => act(e, 'trash')}><Trash size={16} strokeWidth={1.5} /></button>
@@ -190,6 +198,7 @@
             {#if row.unread}<MailOpen size={16} strokeWidth={1.5} />{:else}<Mail size={16} strokeWidth={1.5} />{/if}
           </button>
         </span>
+        {/if}
       {/if}
     {/if}
   </div>
