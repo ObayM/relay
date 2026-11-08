@@ -28,7 +28,12 @@
   let busy = $state(false)
   let nameInput = $state<HTMLInputElement>()
 
-  onMount(() => void load())
+  let box: HTMLDivElement
+
+  onMount(() => {
+    box.focus()
+    void load()
+  })
 
   async function load() {
     const res = await request('GET', '/api/v1/tokens').catch(() => null)
@@ -89,7 +94,7 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
 <div class="dialog-scrim center" onclick={(e) => e.target === e.currentTarget && onClose()} onkeydown={key}>
-  <div class="dialog" style="--w: 560px" role="dialog" aria-modal="true" aria-label="API tokens">
+  <div class="dialog" style="--w: 560px" role="dialog" aria-modal="true" aria-label="API tokens" tabindex="-1" bind:this={box}>
     <header>
       <h3 class="dialog-title">API tokens</h3>
       <button class="x" aria-label="Close" onclick={onClose}><X size={16} strokeWidth={1.75} /></button>

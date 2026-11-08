@@ -15,6 +15,7 @@
   import { tick as nextTick, untrack } from 'svelte'
   import { compose, openReply } from '../lib/compose.svelte'
   import { addRule } from '../lib/images'
+  import { printDoc, printFrame } from '../lib/print'
   import { flags, type MessageHeader } from '../lib/proto'
   import type { ReaderMode } from '../lib/prefs'
   import { shortName } from '../lib/senders'
@@ -195,6 +196,14 @@
     onAct(op)
   }
 
+  async function print() {
+    menu = false
+    const v = view
+    if (!v) return
+    const bodies = await Promise.all(v.messages.map((m) => store.body(m.id).catch(() => null)))
+    printFrame(printDoc(v.thread.subject ?? '(no subject)', v.messages.map((m, i) => ({ m, body: bodies[i] })), rules))
+  }
+
   const people = $derived(
     view
       ? [...new Map(view.thread.participants.map((a) => [a.addr.toLowerCase(), shortName(a, me)])).values()].join(', ')
@@ -248,6 +257,7 @@
             </button>
           {/if}
           <button class="popmenu-item" role="menuitem" onclick={() => pick('unread')}>Mark unread</button>
+          <button class="popmenu-item" role="menuitem" onclick={print}>Print</button>
           {#if lastId != null}
             <a class="popmenu-item" role="menuitem" href="/api/v1/messages/{lastId}/raw" download onclick={() => (menu = false)}>Download .eml</a>
           {/if}

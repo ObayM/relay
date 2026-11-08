@@ -18,7 +18,12 @@
   let err = $state('')
   let busy = $state(false)
 
-  onMount(() => void load())
+  let box: HTMLDivElement
+
+  onMount(() => {
+    box.focus()
+    void load()
+  })
 
   async function load() {
     busy = true
@@ -47,7 +52,7 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
 <div class="dialog-scrim center" onclick={(e) => e.target === e.currentTarget && onClose()} onkeydown={key}>
-  <div class="dialog" style="--w: 620px" role="dialog" aria-modal="true" aria-label="Hooks">
+  <div class="dialog" style="--w: 620px" role="dialog" aria-modal="true" aria-label="Hooks" tabindex="-1" bind:this={box}>
     <header>
       <h3 class="dialog-title">Hooks</h3>
       <button class="x" aria-label="Refresh" title="Refresh" onclick={load} disabled={busy}><RefreshCw size={15} strokeWidth={1.75} /></button>

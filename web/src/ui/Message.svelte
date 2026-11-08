@@ -3,6 +3,7 @@
   import FileText from '@lucide/svelte/icons/file-text'
   import Forward from '@lucide/svelte/icons/forward'
   import Image from '@lucide/svelte/icons/image'
+  import KeyRound from '@lucide/svelte/icons/key-round'
   import Reply from '@lucide/svelte/icons/reply'
   import ReplyAll from '@lucide/svelte/icons/reply-all'
   import { untrack } from 'svelte'
@@ -10,8 +11,10 @@
   import { formatFullDate, formatListDate } from '../lib/dates'
   import { blockRemoteImages, hasRemoteImages, imagesAllowed, type AllowRules } from '../lib/images'
   import type { Body, MessageHeader, Part } from '../lib/proto'
+  import { findCode } from '../lib/otp'
   import { domainOf, formatSize, fullName, shortName } from '../lib/senders'
   import { store } from '../lib/store'
+  import { showToast } from '../lib/undo.svelte'
   import { loadUnsubscribed, unsubscribe, unsubscribed } from '../lib/unsubscribe.svelte'
   import Confirm from './Confirm.svelte'
   import HtmlBody from './HtmlBody.svelte'
@@ -88,6 +91,16 @@
   const remote = $derived(!!body?.safe_html && hasRemoteImages(body.safe_html))
   const gated = $derived(remote && !loadedOnce && !imagesAllowed(rules, addr))
   const html = $derived(body?.safe_html ? (gated ? blockRemoteImages(body.safe_html) : body.safe_html) : null)
+  const code = $derived(body ? findCode(m.subject, body.text) : null)
+
+  function copyCode() {
+    if (!code) return
+    void navigator.clipboard.writeText(code.copy).then(
+      () => showToast(`Copied ${code.copy}`),
+      () => showToast('Couldn’t copy', { kind: 'error' }),
+    )
+  }
+
   const attachments = $derived(body?.parts.filter((p) => p.disposition === 'attachment' || (p.filename && !p.cid)) ?? [])
   const recipients = $derived(
     [...m.to, ...m.cc].map((a) => shortName(a, me)).join(', '),
@@ -138,6 +151,13 @@
     {/if}
 
     {#if body}
+      {#if code}
+        <button class="code" onclick={copyCode} title="Copy the code">
+          <KeyRound size={16} strokeWidth={1.75} />
+          <span class="digits">{code.shown}</span>
+          <span class="copy">Copy code</span>
+        </button>
+      {/if}
       {#if html}
         <HtmlBody {html} {onHover} />
       {:else}
@@ -377,6 +397,28 @@
   }
   .banner button:hover {
     text-decoration: underline;
+  }
+  .code {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    margin: 4px 0 12px;
+    padding: 8px 14px;
+    border-radius: var(--radius);
+    box-shadow: 0 0 0 1px var(--divider);
+    color: var(--text-2);
+  }
+  .code:hover {
+    background: var(--hover);
+  }
+  .digits {
+    color: var(--text);
+    font: 600 17px/1 ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+    letter-spacing: 0.08em;
+  }
+  .copy {
+    color: var(--accent);
+    font-size: 13px;
   }
   .chips {
     display: flex;

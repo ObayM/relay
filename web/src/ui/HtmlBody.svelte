@@ -30,6 +30,24 @@
       e.preventDefault()
       void openMailto(a.getAttribute('href'))
     })
+    // Once a click puts focus inside the frame, keys stop reaching the window and every shortcut dies.
+    doc.addEventListener('keydown', (e) => {
+      const t = e.target as Element
+      if (t.closest?.('input, textarea, select, [contenteditable=""], [contenteditable="true"]')) return
+      if ((e.key === 'Enter' || e.key === ' ') && t.closest?.('a[href], button')) return
+      const copy = new KeyboardEvent('keydown', {
+        key: e.key,
+        code: e.code,
+        ctrlKey: e.ctrlKey,
+        metaKey: e.metaKey,
+        shiftKey: e.shiftKey,
+        altKey: e.altKey,
+        repeat: e.repeat,
+        bubbles: true,
+        cancelable: true,
+      })
+      if (!frame.dispatchEvent(copy)) e.preventDefault()
+    })
     // Touches inside the frame never reach the reader, so pass them up for its swipe; skip mail that scrolls sideways.
     const pass = (kind: FrameTouch['kind']) => (e: TouchEvent) => {
       const el = doc.scrollingElement

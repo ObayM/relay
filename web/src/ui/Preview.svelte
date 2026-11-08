@@ -5,6 +5,7 @@
   import File from '@lucide/svelte/icons/file'
   import X from '@lucide/svelte/icons/x'
   import { onMount } from 'svelte'
+  import { onBack } from '../lib/back'
   import type { PDFDocumentLoadingTask, PDFDocumentProxy } from '../lib/pdf'
   import { previewKind, TEXT_LIMIT } from '../lib/preview'
   import type { Part } from '../lib/proto'
@@ -26,7 +27,10 @@
   const kind = $derived(previewKind(p))
   const name = $derived(p.filename ?? `part ${p.section}`)
 
-  onMount(() => root.focus())
+  onMount(() => {
+    root.focus()
+    return onBack(onClose)
+  })
 
   $effect(() => {
     const u = url

@@ -18,7 +18,10 @@
 
   const list = $derived(compose.identities)
 
+  let box: HTMLDivElement
+
   onMount(() => {
+    box.focus()
     void ensureIdentities().catch(() => {})
   })
 
@@ -81,7 +84,7 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
 <div class="dialog-scrim center" onclick={(e) => e.target === e.currentTarget && onClose()} onkeydown={key}>
-  <div class="dialog" style="--w: 560px" role="dialog" aria-modal="true" aria-label="Identities and signatures">
+  <div class="dialog" style="--w: 560px" role="dialog" aria-modal="true" aria-label="Identities and signatures" tabindex="-1" bind:this={box}>
     <header>
       <h3 class="dialog-title">Identities and signatures</h3>
       <button class="x" aria-label="Close" onclick={onClose}><X size={16} strokeWidth={1.75} /></button>

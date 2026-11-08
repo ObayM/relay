@@ -7,6 +7,7 @@
   import Trash from '@lucide/svelte/icons/trash'
   import X from '@lucide/svelte/icons/x'
   import { onMount, untrack } from 'svelte'
+  import { onBack } from './lib/back'
   import { closeSession, compose, initCompose, openDraftMessage, openMailto, openNew } from './lib/compose.svelte'
   import { loadFirstFrame, watchInbox } from './lib/firstframe'
   import { getPref, readerMode, setPref, splitFraction, type ReaderMode } from './lib/prefs'
@@ -73,6 +74,24 @@
   const seed = $derived(ff && folderId === ff.inboxId ? ff.rows : null)
   const open = $derived(route.thread != null)
   const inlineHere = $derived(!!compose.session && compose.session.threadId != null && compose.session.threadId === route.thread && !narrow)
+
+  function backable(open: () => boolean, close: () => void) {
+    const on = $derived(open())
+    $effect(() => {
+      if (on) return onBack(close)
+    })
+  }
+  backable(() => !!paletteCtx, () => (paletteCtx = null))
+  backable(() => gotoOpen, () => (gotoOpen = false))
+  backable(() => sheetOpen, () => (sheetOpen = false))
+  backable(() => identitiesOpen, () => (identitiesOpen = false))
+  backable(() => tokensOpen, () => (tokensOpen = false))
+  backable(() => hooksOpen, () => (hooksOpen = false))
+  backable(() => !!moveIds, () => (moveIds = null))
+  backable(() => !!snoozeIds, () => (snoozeIds = null))
+  backable(() => !!deleteIds, () => (deleteIds = null))
+  backable(() => narrow && drawer, () => (drawer = false))
+  backable(() => narrow && !!compose.session, closeSession)
 
   async function reloadFolders() {
     const f = await store.folders()
