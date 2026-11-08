@@ -101,7 +101,7 @@ pub fn new_msgid(domain: &str) -> Result<String> {
 }
 
 pub fn html_to_text(html: &str) -> String {
-    html2text::from_read(html.as_bytes(), 78).unwrap_or_default()
+    html2text::config::plain_no_decorate().link_footnotes(true).string_from_read(html.as_bytes(), 78).unwrap_or_default()
 }
 
 pub struct Opts<'a> {
@@ -181,6 +181,13 @@ mod tests {
             attachments: vec![],
             updated_at: 0,
         }
+    }
+
+    #[test]
+    fn plain_text_has_no_markdown_but_keeps_links() {
+        let t = html_to_text("<p>Hi <b>Ali</b>, see <a href=\"https://x.com/a\">this</a></p>");
+        assert!(t.contains("Hi Ali, see"), "{t}");
+        assert!(t.contains("https://x.com/a"), "{t}");
     }
 
     #[test]

@@ -23,8 +23,9 @@
       <span class="sep">·</span>
       <button
         onclick={() => {
+          const run = a.run
           dismissToast()
-          a.run()
+          run()
         }}
       >
         {a.label}
