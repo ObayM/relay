@@ -15,6 +15,8 @@ use crate::db::{Db, now_ms, random_bytes};
 #[derive(Clone)]
 pub struct Caller {
     pub scopes: Vec<String>,
+    /// Signed in through Authelia, not a token. Only a browser session can manage tokens.
+    pub browser: bool,
 }
 
 impl Caller {
@@ -23,7 +25,7 @@ impl Caller {
     }
 }
 
-const ALL_SCOPES: &[&str] = &["read", "write", "send"];
+pub const ALL_SCOPES: &[&str] = &["read", "write", "send"];
 
 fn hash(token: &str) -> String {
     Sha256::digest(token.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
@@ -47,7 +49,7 @@ pub async fn require(State(st): State<Arc<AppState>>, mut req: Request, next: Ne
             .map_err(anyhow::Error::from)?;
         let (id, scopes) = found.ok_or_else(AppError::unauthorized)?;
         db.execute("UPDATE tokens SET last_used_at = ? WHERE id = ?", params![now_ms(), id]).map_err(anyhow::Error::from)?;
-        Caller { scopes: scopes.split(',').map(str::to_string).collect() }
+        Caller { scopes: scopes.split(',').map(str::to_string).collect(), browser: false }
     } else {
         let user = h.get("remote-user").and_then(|v| v.to_str().ok());
         if user != Some(st.cfg.server.owner.as_str()) {
@@ -57,7 +59,7 @@ pub async fn require(State(st): State<Arc<AppState>>, mut req: Request, next: Ne
         if !safe && h.get("x-relay").and_then(|v| v.to_str().ok()) != Some("1") {
             return Err(AppError::forbidden("missing X-Relay header"));
         }
-        Caller { scopes: ALL_SCOPES.iter().map(|s| s.to_string()).collect() }
+        Caller { scopes: ALL_SCOPES.iter().map(|s| s.to_string()).collect(), browser: true }
     };
     if !caller.can("read") {
         return Err(AppError::forbidden("token lacks the read scope"));
@@ -84,6 +86,18 @@ fn base32(bytes: &[u8]) -> String {
     out
 }
 
+/// Returns (id, token). The token itself is only ever shown once; the table keeps its SHA-256.
+pub fn create_token(conn: &rusqlite::Connection, name: &str, scopes: &str) -> anyhow::Result<(String, String)> {
+    anyhow::ensure!(!scopes.is_empty(), "pick at least one scope");
+    for s in scopes.split(',') {
+        anyhow::ensure!(ALL_SCOPES.contains(&s), "unknown scope {s}");
+    }
+    let token = format!("relay_{}", base32(&random_bytes(32)?));
+    let id = base32(&random_bytes(5)?);
+    conn.execute("INSERT INTO tokens(id, name, hash, scopes, created_at) VALUES (?, ?, ?, ?, ?)", params![id, name, hash(&token), scopes, now_ms()])?;
+    Ok((id, token))
+}
+
 /// `relayd token create NAME [--scopes read,write,send]`, `relayd token list`, `relayd token revoke ID`.
 pub fn token_cli(db: &Db, args: &[String]) -> anyhow::Result<()> {
     let conn = db.state();
@@ -94,15 +108,7 @@ pub fn token_cli(db: &Db, args: &[String]) -> anyhow::Result<()> {
                 Some(i) => args.get(i + 1).cloned().unwrap_or_default(),
                 None => "read".into(),
             };
-            for s in scopes.split(',') {
-                anyhow::ensure!(ALL_SCOPES.contains(&s), "unknown scope {s}");
-            }
-            let token = format!("relay_{}", base32(&random_bytes(32)?));
-            let id = base32(&random_bytes(5)?);
-            conn.execute(
-                "INSERT INTO tokens(id, name, hash, scopes, created_at) VALUES (?, ?, ?, ?, ?)",
-                params![id, name, hash(&token), scopes, now_ms()],
-            )?;
+            let (id, token) = create_token(&conn, name, &scopes)?;
             eprintln!("token {id} ({scopes}) created. It's shown once:");
             println!("{token}");
         }

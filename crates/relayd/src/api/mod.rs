@@ -2,6 +2,7 @@ pub mod auth;
 mod compose;
 mod identities;
 mod push;
+mod tokens;
 mod unsubscribe;
 pub mod rows;
 mod ws;
@@ -104,6 +105,7 @@ pub fn router(st: Arc<AppState>) -> Router {
         .merge(push::routes())
         .merge(identities::routes())
         .merge(unsubscribe::routes())
+        .merge(tokens::routes())
         .fallback(|| async { AppError::not_found() });
     Router::new()
         .nest("/api/v1", api)
