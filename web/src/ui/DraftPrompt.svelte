@@ -69,8 +69,8 @@
     background: var(--selected);
   }
   .btn.primary {
-    background: var(--accent);
-    color: #fff;
+    background: var(--primary);
+    color: var(--on-primary);
   }
   .btn.danger {
     color: var(--danger);

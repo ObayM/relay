@@ -264,6 +264,11 @@ export class Store {
     return this.call<void>('view', folder)
   }
 
+  /** False when there's no socket to ask the server with. */
+  refresh(folder: number) {
+    return this.call<boolean>('refresh', folder)
+  }
+
   getMeta(key: string) {
     return this.call<string | null>('getMeta', key)
   }

@@ -1,10 +1,11 @@
 <script lang="ts">
+  import RefreshCw from '@lucide/svelte/icons/refresh-cw'
   import { tick, untrack } from 'svelte'
   import { describe, MOVE_OPS } from '../lib/actions'
   import { bucketIndex, dateBuckets, type Bucket } from '../lib/dates'
   import { markRows } from '../lib/firstframe'
   import { store } from '../lib/store'
-  import { perform } from '../lib/undo.svelte'
+  import { perform, showToast } from '../lib/undo.svelte'
   import type { ThreadRow } from '../lib/types'
   import ThreadRowView from './ThreadRow.svelte'
 
@@ -12,6 +13,8 @@
   const KEEP_CHUNKS = 12
   const HEADER_H = 32
   const OVERSCAN = 10
+  const PULL_AT = 56
+  const PULL_MAX = 80
 
   interface Group {
     key: string
@@ -58,6 +61,9 @@
   let gen = 0
   const pending = new Set<number>()
   let prefetchTimer: ReturnType<typeof setTimeout> | undefined
+  let pull = $state(0)
+  let refreshing = $state(false)
+  let pullFrom: number | null = null
 
   const rowH = $derived(compact ? 64 : 36)
   const laid = $derived(layout(groups, rowH))
@@ -396,6 +402,38 @@
     if (f === folder) selected = new Set(ids)
   }
 
+  function pullStart(e: TouchEvent) {
+    pullFrom = compact && !refreshing && viewport.scrollTop <= 0 && e.touches.length === 1 ? e.touches[0].clientY : null
+  }
+
+  function pullMove(e: TouchEvent) {
+    if (pullFrom == null) return
+    const dy = e.touches[0].clientY - pullFrom
+    if (dy < 0 || viewport.scrollTop > 0) {
+      pullFrom = null
+      pull = 0
+      return
+    }
+    pull = Math.min(PULL_MAX, dy * 0.5)
+  }
+
+  async function pullEnd() {
+    if (pullFrom == null) return
+    pullFrom = null
+    if (pull < PULL_AT || folder == null) {
+      pull = 0
+      return
+    }
+    refreshing = true
+    pull = PULL_AT
+    const sent = await store.refresh(folder).catch(() => false)
+    if (!sent) showToast('Offline: showing saved mail')
+    // SyncFolder is quick and changes arrive as invalidations; this only keeps the spinner readable.
+    await new Promise((r) => setTimeout(r, 700))
+    refreshing = false
+    pull = 0
+  }
+
   export function openCursor() {
     if (!total) return
     if (cursor < 0) cursor = 0
@@ -403,7 +441,22 @@
   }
 </script>
 
-<div class="list" bind:this={viewport} onscroll={() => (scrollTop = viewport.scrollTop)} role="listbox" tabindex="-1">
+<div
+  class="list"
+  bind:this={viewport}
+  onscroll={() => (scrollTop = viewport.scrollTop)}
+  ontouchstart={pullStart}
+  ontouchmove={pullMove}
+  ontouchend={pullEnd}
+  ontouchcancel={pullEnd}
+  role="listbox"
+  tabindex="-1"
+>
+  {#if pull > 0}
+    <div class="pull" class:spin={refreshing} style="transform: translate(-50%, {pull - 40}px)" aria-hidden="true">
+      <RefreshCw size={18} strokeWidth={1.5} style="transform: rotate({pull * 4}deg); opacity: {Math.min(1, pull / PULL_AT)}" />
+    </div>
+  {/if}
   <div class="spacer" style="height: {totalH}px">
     {#each items as it (it.key)}
       {#if it.kind === 'h'}
@@ -473,6 +526,29 @@
     color: var(--text-2);
     box-shadow: inset 0 -1px var(--divider);
     will-change: transform;
+  }
+  .pull {
+    position: absolute;
+    top: 0;
+    left: 50%;
+    z-index: 2;
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    background: var(--bg);
+    color: var(--text-2);
+    box-shadow: var(--shadow);
+    pointer-events: none;
+  }
+  .pull.spin :global(svg) {
+    animation: spin 0.8s linear infinite;
+  }
+  @keyframes spin {
+    to {
+      rotate: 360deg;
+    }
   }
   .empty {
     position: absolute;

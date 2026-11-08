@@ -1,6 +1,7 @@
 <script lang="ts">
   import { buildSrcdoc } from '../lib/images'
   import { foldHtmlQuotes } from '../lib/quotes'
+  import type { FrameTouch } from '../lib/swipe'
 
   let { html, onHover }: { html: string; onHover: (url: string | null) => void } = $props()
 
@@ -22,6 +23,18 @@
       onHover(a ? a.href : null)
     })
     doc.addEventListener('mouseleave', () => onHover(null))
+    // Touches inside the frame never reach the reader, so pass them up for its swipe; skip mail that scrolls sideways.
+    const pass = (kind: FrameTouch['kind']) => (e: TouchEvent) => {
+      const el = doc.scrollingElement
+      if (el && el.scrollWidth > el.clientWidth + 1) return
+      const t = e.touches[0] ?? e.changedTouches[0]
+      if (!t) return
+      frame.dispatchEvent(new CustomEvent<FrameTouch>('frametouch', { bubbles: true, detail: { kind, x: t.clientX, y: t.clientY } }))
+    }
+    doc.addEventListener('touchstart', pass('start'), { passive: true })
+    doc.addEventListener('touchmove', pass('move'), { passive: true })
+    doc.addEventListener('touchend', pass('end'), { passive: true })
+    doc.addEventListener('touchcancel', pass('end'), { passive: true })
   }
 
   $effect(() => () => observer?.disconnect())

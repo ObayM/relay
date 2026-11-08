@@ -76,6 +76,12 @@ export class Sync {
     this.send({ t: 'view', folder })
   }
 
+  refresh(folder: number) {
+    if (!this.socketOpen()) return false
+    this.send({ t: 'refresh', folder })
+    return true
+  }
+
   prefetchThreads(ids: number[]) {
     this.want(this.mail.bodiesWantedForThreads(ids, 100))
   }

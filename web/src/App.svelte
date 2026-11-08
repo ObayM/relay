@@ -17,6 +17,7 @@
   import { showToast, undo } from './lib/undo.svelte'
   import Confirm from './ui/Confirm.svelte'
   import FolderPicker from './ui/FolderPicker.svelte'
+  import PhoneBar from './ui/PhoneBar.svelte'
   import Reader from './ui/Reader.svelte'
   import SearchBar from './ui/SearchBar.svelte'
   import SearchList from './ui/SearchList.svelte'
@@ -291,12 +292,12 @@
   <main class="content" bind:this={content} style="--split: {split * 100}%">
     <div class="listpane" class:side={open && effMode === 'side'} class:hidden={open && effMode === 'full'}>
       <header class="top">
-        {#if narrow || !sidebarOpen}
+        {#if !narrow && !sidebarOpen}
           <button class="menu" onclick={toggleSidebar} aria-label="Folders"><Menu size={18} strokeWidth={1.5} /></button>
         {/if}
         {#if selected}
           <button class="bar-btn" onclick={() => cur?.clearSelection()} aria-label="Clear selection" title="Clear selection (Esc)"><X size={18} strokeWidth={1.5} /></button>
-          <h2>{selected} selected</h2>
+          <h1>{selected} selected</h1>
           <span class="grow"></span>
           <button class="bar-btn" onclick={() => cur?.act('archive')} aria-label="Archive" title="Archive (e)"><Archive size={18} strokeWidth={1.5} /></button>
           <button class="bar-btn" onclick={askTrash} aria-label="Trash" title="Trash (#)"><Trash size={18} strokeWidth={1.5} /></button>
@@ -304,7 +305,7 @@
           <button class="bar-btn" onclick={() => cur?.act('read')} aria-label="Mark read" title="Mark read (Shift+I)"><MailOpen size={18} strokeWidth={1.5} /></button>
           <button class="bar-btn" onclick={() => cur?.act('unread')} aria-label="Mark unread" title="Mark unread (Shift+U)"><Mail size={18} strokeWidth={1.5} /></button>
         {:else}
-          <h2>{title}</h2>
+          <h1>{title}</h1>
         {/if}
       </header>
       <SearchBar bind:this={bar} {folders} compact={narrow} onOpen={openThread} onDown={() => found?.move(1)} />
@@ -324,6 +325,20 @@
       </div>
       {#if searching}
         <SearchList bind:this={found} openId={route.thread} compact={narrow} {me} onOpen={openThread} onClose={closeThread} />
+      {/if}
+      {#if narrow}
+        <PhoneBar
+          active={drawer ? 'folders' : searching ? 'search' : route.folder === 'inbox' ? 'inbox' : 'folders'}
+          unread={folders.find((f) => f.role === 'inbox')?.unread ?? 0}
+          showCompose={!selected && !compose.session}
+          onInbox={() => {
+            clearSearch()
+            navigate('inbox', null)
+          }}
+          onSearch={() => bar?.focus()}
+          onFolders={() => (drawer = true)}
+          onCompose={() => void openNew()}
+        />
       {/if}
     </div>
 
@@ -453,9 +468,10 @@
     height: 44px;
     padding: 0 12px;
   }
-  .top h2 {
+  .top h1 {
     margin: 0;
-    font-size: 15px;
+    font-size: 20px;
+    line-height: 28px;
     font-weight: 600;
   }
   .menu,

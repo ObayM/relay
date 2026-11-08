@@ -869,8 +869,8 @@
   .send,
   .later {
     height: 32px;
-    background: var(--accent);
-    color: #fff;
+    background: var(--primary);
+    color: var(--on-primary);
     font-weight: 500;
   }
   .send {
@@ -881,12 +881,12 @@
     display: grid;
     place-items: center;
     width: 28px;
-    border-left: 1px solid rgb(255 255 255 / 0.35);
+    border-left: 1px solid color-mix(in srgb, var(--on-primary) 35%, transparent);
     border-radius: 0 var(--radius) var(--radius) 0;
   }
   .send:hover,
   .later:hover {
-    filter: brightness(1.08);
+    opacity: 0.88;
   }
   .scrim {
     position: fixed;

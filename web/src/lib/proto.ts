@@ -123,6 +123,7 @@ export interface Snapshot {
 export type ClientMsg =
   | { t: 'hello'; cursor: number | null; client?: string; device?: string }
   | { t: 'view'; folder: number | null }
+  | { t: 'refresh'; folder: number }
   | { t: 'want_bodies'; ids: number[] }
   | { t: 'ping' }
 

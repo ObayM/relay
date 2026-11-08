@@ -320,6 +320,8 @@ pub enum ClientMsg {
         device: Option<String>,
     },
     View { folder: Option<i64> },
+    /// Pull to refresh: sync this folder now instead of waiting for the next poll.
+    Refresh { folder: i64 },
     WantBodies { ids: Vec<i64> },
     Ping,
 }

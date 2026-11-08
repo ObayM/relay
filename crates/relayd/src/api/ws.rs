@@ -72,6 +72,9 @@ async fn session(mut sock: WebSocket, st: &Arc<AppState>, id: u64) -> Result<()>
                             None => v.remove(&id),
                         };
                     }
+                    ClientMsg::Refresh { folder } => {
+                        let _ = st.engine.jobs.send(Job::SyncFolder(folder));
+                    }
                     ClientMsg::WantBodies { ids } => {
                         let ids: Vec<i64> = ids.into_iter().take(200).collect();
                         let lookup = ids.clone();

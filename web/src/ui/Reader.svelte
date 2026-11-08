@@ -19,6 +19,7 @@
   import type { ReaderMode } from '../lib/prefs'
   import { shortName } from '../lib/senders'
   import { store } from '../lib/store'
+  import { swipe, SWIPE_STEP, type FrameTouch } from '../lib/swipe'
   import { perform } from '../lib/undo.svelte'
   import type { ThreadView } from '../lib/types'
   import Message from './Message.svelte'
@@ -64,6 +65,35 @@
   let hoverUrl = $state<string | null>(null)
   let menu = $state(false)
   let scroller: HTMLDivElement
+  let shift = $state(0)
+  const swiper = swipe(
+    (dx) => (shift = Math.max(-SWIPE_STEP, Math.min(SWIPE_STEP, dx * 0.5))),
+    (dx) => {
+      shift = 0
+      if (Math.abs(dx) >= SWIPE_STEP) onStep(dx < 0 ? 1 : -1)
+    },
+  )
+
+  function touch(e: TouchEvent, kind: FrameTouch['kind']) {
+    if (!narrow) return
+    const t = e.touches[0] ?? e.changedTouches[0]
+    if (kind === 'start') swiper.start(t.clientX, t.clientY)
+    else if (kind === 'move') swiper.move(t.clientX, t.clientY)
+    else swiper.end()
+  }
+
+  function frameTouch(e: Event) {
+    if (!narrow) return
+    const d = (e as CustomEvent<FrameTouch>).detail
+    if (d.kind === 'start') swiper.start(d.x, d.y)
+    else if (d.kind === 'move') swiper.move(d.x, d.y)
+    else swiper.end()
+  }
+
+  $effect(() => {
+    scroller.addEventListener('frametouch', frameTouch)
+    return () => scroller.removeEventListener('frametouch', frameTouch)
+  })
 
   async function load(id: number, fresh: boolean) {
     const v = await store.thread(id)
@@ -236,9 +266,18 @@
     {/if}
   </header>
 
-  <div class="scroll" bind:this={scroller}>
+  <div
+    class="scroll"
+    bind:this={scroller}
+    style:translate={shift ? `${shift}px 0` : null}
+    style:opacity={shift ? 1 - Math.abs(shift) / (SWIPE_STEP * 2.5) : null}
+    ontouchstart={(e) => touch(e, 'start')}
+    ontouchmove={(e) => touch(e, 'move')}
+    ontouchend={(e) => touch(e, 'end')}
+    ontouchcancel={(e) => touch(e, 'end')}
+  >
     {#if view}
-      <h1>{view.thread.subject || '(no subject)'}</h1>
+      <h2>{view.thread.subject || '(no subject)'}</h2>
       <p class="people">{people}</p>
       <div class="thread">
         {#each segments as s (s.kind === 'msg' ? s.m.id : `fold${s.ids[0]}`)}
@@ -382,7 +421,7 @@
     overflow-y: auto;
     padding: 24px 20px 64px;
   }
-  h1 {
+  h2 {
     margin: 0 12px 4px;
     font-size: 22px;
     line-height: 30px;

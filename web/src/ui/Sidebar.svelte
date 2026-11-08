@@ -95,12 +95,12 @@
     height: 32px;
     margin-bottom: 8px;
     border-radius: var(--radius);
-    background: var(--accent);
-    color: #fff;
+    background: var(--primary);
+    color: var(--on-primary);
     font-weight: 500;
   }
   .compose:hover {
-    filter: brightness(1.08);
+    opacity: 0.88;
   }
   ul {
     list-style: none;
@@ -161,9 +161,12 @@
     background: var(--text-3);
   }
   .led.online {
-    background: var(--accent);
+    background: var(--text-3);
   }
   .led.syncing {
+    background: var(--accent);
+  }
+  .led.offline {
     background: var(--star);
   }
 </style>
