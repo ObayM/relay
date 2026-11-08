@@ -150,3 +150,5 @@ pub fn log_change(conn: &Connection, kind: &str, entity_id: i64, op: &str) -> Re
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod perfseed;
