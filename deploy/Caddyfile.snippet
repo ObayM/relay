@@ -27,15 +27,18 @@ mail.obayy.dev {
 
 	@private path /api/* /proxy/*
 	handle @private {
-		request_header -Remote-User
-		request_header -Remote-Groups
-		request_header -Remote-Email
-		request_header -Remote-Name
-		forward_auth 127.0.0.1:9091 {
-			uri /authelia/api/authz/forward-auth
-			copy_headers Remote-User Remote-Groups Remote-Email Remote-Name
+		# route keeps this order; inside a bare handle Caddy runs forward_auth before request_header
+		route {
+			request_header -Remote-User
+			request_header -Remote-Groups
+			request_header -Remote-Email
+			request_header -Remote-Name
+			forward_auth 127.0.0.1:9091 {
+				uri /authelia/api/authz/forward-auth
+				copy_headers Remote-User Remote-Groups Remote-Email Remote-Name
+			}
+			reverse_proxy 127.0.0.1:8110
 		}
-		reverse_proxy 127.0.0.1:8110
 	}
 
 	# Public app shell (no data), so the PWA can always boot and redirect to login
