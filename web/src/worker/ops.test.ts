@@ -393,13 +393,25 @@ describe('schema migration', () => {
   it('moves a v1 database to v2 without dropping mail', () => {
     const db = new sqlite3.oo1.DB(':memory:')
     migrate(db)
-    db.exec(`pragma user_version = 1; drop table pending_ops;
+    db.exec(`pragma user_version = 1; drop table pending_ops; drop table drafts; drop table send_queue;
       create table pending_ops(op_id text primary key, seq integer not null, op text not null, payload text not null, created_at integer not null);
       insert into meta values('cursor', '5')`)
     migrate(db)
-    expect(db.selectValue('pragma user_version')).toBe(2)
+    expect(db.selectValue('pragma user_version')).toBe(3)
     expect(db.selectValue("select value from meta where key = 'cursor'")).toBe('5')
     db.exec("insert into pending_ops(op_id, op, request, effect, status, created_at) values('a', 'read', '{}', '{}', 'queued', 1)")
+    db.exec("insert into drafts(id, data, updated_at) values('d', '{}', 1)")
+    db.close()
+  })
+
+  it('adds the compose tables to a v2 database', () => {
+    const db = new sqlite3.oo1.DB(':memory:')
+    migrate(db)
+    db.exec("pragma user_version = 2; drop table drafts; drop table send_queue; insert into meta values('cursor', '7')")
+    migrate(db)
+    expect(db.selectValue('pragma user_version')).toBe(3)
+    expect(db.selectValue("select value from meta where key = 'cursor'")).toBe('7')
+    db.exec("insert into send_queue(draft_id, request, created_at) values('d', '{}', 1)")
     db.close()
   })
 })

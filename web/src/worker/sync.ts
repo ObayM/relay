@@ -268,6 +268,9 @@ export class Sync {
       case 'op_failed':
         this.queue.failed(m.op_id, m.reason)
         break
+      case 'outbox':
+        this.emit({ ev: 'outbox', item: m.item })
+        break
       case 'pong':
         clearTimeout(this.pongTimer)
         this.attempts = 0

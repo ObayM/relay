@@ -1,6 +1,6 @@
 import type { Database } from '@sqlite.org/sqlite-wasm'
 
-export const SCHEMA_VERSION = 2
+export const SCHEMA_VERSION = 3
 
 const PENDING_OPS = `
 create table pending_ops(
@@ -10,6 +10,21 @@ create table pending_ops(
   effect text not null,
   status text not null,
   seq integer not null default 0,
+  created_at integer not null
+);
+`
+
+const COMPOSE = `
+create table drafts(
+  id text primary key,
+  data text not null,
+  updated_at integer not null,
+  dirty integer not null default 1
+);
+
+create table send_queue(
+  draft_id text primary key,
+  request text not null,
   created_at integer not null
 );
 `
@@ -74,10 +89,13 @@ create index bodies_lru on bodies(last_access);
 export function migrate(db: Database): void {
   const version = db.selectValue('pragma user_version') as number
   if (version === SCHEMA_VERSION) return
-  if (version === 1) {
+  if (version === 1 || version === 2) {
     db.transaction(() => {
-      db.exec('drop table if exists pending_ops')
-      db.exec(PENDING_OPS)
+      if (version === 1) {
+        db.exec('drop table if exists pending_ops')
+        db.exec(PENDING_OPS)
+      }
+      db.exec(COMPOSE)
       db.exec(`pragma user_version = ${SCHEMA_VERSION}`)
     })
     return
@@ -87,6 +105,7 @@ export function migrate(db: Database): void {
     for (const t of tables) db.exec(`drop table if exists "${t}"`)
     db.exec(SCHEMA)
     db.exec(PENDING_OPS)
+    db.exec(COMPOSE)
     db.exec(`pragma user_version = ${SCHEMA_VERSION}`)
   })
 }

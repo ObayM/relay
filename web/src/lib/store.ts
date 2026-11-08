@@ -1,6 +1,6 @@
-import type { Body } from './proto'
+import type { Body, Draft, OutboxItem, SendRequest } from './proto'
 import type { AllowRules } from './images'
-import type { ActRequest, ActResult, BucketRange, FolderRow, GroupCount, Invalidation, SyncStatus, ThreadRow, ThreadView, WorkerEvent } from './types'
+import type { ActRequest, ActResult, BucketRange, Contact, FolderRow, GroupCount, Invalidation, SyncStatus, ThreadRow, ThreadView, WorkerEvent } from './types'
 
 export type LockState = 'pending' | 'owner' | 'other' | 'lost'
 
@@ -24,6 +24,7 @@ export class Store {
   private invSubs = new Set<(i: Inval) => void>()
   private statusSubs = new Set<(s: SyncStatus) => void>()
   private toastSubs = new Set<(text: string) => void>()
+  private outboxSubs = new Set<(item: OutboxItem) => void>()
   private lockSubs = new Set<(s: LockState) => void>()
   private acc: Inval | null = null
   private frame = 0
@@ -113,6 +114,7 @@ export class Store {
       this.status = { state: d.state, progress: d.progress, persistent: d.persistent }
       this.statusSubs.forEach((cb) => cb(this.status))
     } else if (d.ev === 'toast') this.toastSubs.forEach((cb) => cb(d.text))
+    else if (d.ev === 'outbox') this.outboxSubs.forEach((cb) => cb(d.item))
     else if (d.ev === 'unauth') redirectToLogin()
   }
 
@@ -143,6 +145,11 @@ export class Store {
   onToast(cb: (text: string) => void): () => void {
     this.toastSubs.add(cb)
     return () => this.toastSubs.delete(cb)
+  }
+
+  onOutbox(cb: (item: OutboxItem) => void): () => void {
+    this.outboxSubs.add(cb)
+    return () => this.outboxSubs.delete(cb)
   }
 
   onLock(cb: (s: LockState) => void): () => void {
@@ -193,6 +200,50 @@ export class Store {
 
   view(folder: number | null) {
     return this.call<void>('view', folder)
+  }
+
+  getMeta(key: string) {
+    return this.call<string | null>('getMeta', key)
+  }
+
+  setMeta(key: string, value: string) {
+    return this.call<void>('setMeta', key, value)
+  }
+
+  contacts() {
+    return this.call<Contact[]>('contacts')
+  }
+
+  draftPut(draft: Draft, dirty = true) {
+    return this.call<void>('draftPut', draft, dirty)
+  }
+
+  draftGet(id: string) {
+    return this.call<Draft | null>('draftGet', id)
+  }
+
+  draftDelete(id: string) {
+    return this.call<void>('draftDelete', id)
+  }
+
+  draftsDirty() {
+    return this.call<Draft[]>('draftsDirty')
+  }
+
+  draftClean(id: string, updatedAt: number) {
+    return this.call<void>('draftClean', id, updatedAt)
+  }
+
+  sendQueue(req: SendRequest) {
+    return this.call<void>('sendQueue', req)
+  }
+
+  sendQueued() {
+    return this.call<SendRequest[]>('sendQueued')
+  }
+
+  sendDrop(draftId: string) {
+    return this.call<void>('sendDrop', draftId)
   }
 
   async imageRules(): Promise<AllowRules> {

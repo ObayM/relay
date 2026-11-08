@@ -9,6 +9,16 @@ export interface Toast {
   text: string
   undo: boolean
   error: boolean
+  action: { label: string; run: () => void } | null
+  until: number | null
+}
+
+interface ToastOptions {
+  undo?: boolean
+  error?: boolean
+  action?: { label: string; run: () => void }
+  until?: number
+  ms?: number
 }
 
 export const toast = $state<{ current: Toast | null }>({ current: null })
@@ -17,10 +27,11 @@ let last: { inverse: ActRequest[]; at: number } | null = null
 let timer: ReturnType<typeof setTimeout> | undefined
 let nextId = 0
 
-export function showToast(text: string, o: { undo?: boolean; error?: boolean } = {}) {
+export function showToast(text: string, o: ToastOptions = {}) {
   clearTimeout(timer)
-  toast.current = { id: ++nextId, text, undo: !!o.undo, error: !!o.error }
-  timer = setTimeout(() => (toast.current = null), o.undo ? UNDO_MS : ERROR_MS)
+  toast.current = { id: ++nextId, text, undo: !!o.undo, error: !!o.error, action: o.action ?? null, until: o.until ?? null }
+  const ms = o.ms ?? (o.until ? Math.max(o.until - Date.now(), 1000) : o.undo ? UNDO_MS : ERROR_MS)
+  timer = setTimeout(() => (toast.current = null), ms)
 }
 
 export function dismissToast() {

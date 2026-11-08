@@ -1,14 +1,34 @@
 <script lang="ts">
-  import { toast, undo } from '../lib/undo.svelte'
+  import { dismissToast, toast, undo } from '../lib/undo.svelte'
+
+  let now = $state(Date.now())
+
+  $effect(() => {
+    if (!toast.current?.until) return
+    now = Date.now()
+    const t = setInterval(() => (now = Date.now()), 250)
+    return () => clearInterval(t)
+  })
 </script>
 
 {#if toast.current}
   {@const t = toast.current}
   <div class="toast" class:error={t.error} role="status" aria-live="polite">
-    <span>{t.text}</span>
+    <span>{t.text}{#if t.until}{" "}{Math.max(0, Math.ceil((t.until - now) / 1000))}s{/if}</span>
     {#if t.undo}
       <span class="sep">·</span>
       <button onclick={() => void undo()}>Undo</button>
+    {:else if t.action}
+      {@const a = t.action}
+      <span class="sep">·</span>
+      <button
+        onclick={() => {
+          dismissToast()
+          a.run()
+        }}
+      >
+        {a.label}
+      </button>
     {/if}
   </div>
 {/if}

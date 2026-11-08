@@ -6,7 +6,8 @@
   import Menu from '@lucide/svelte/icons/menu'
   import Trash from '@lucide/svelte/icons/trash'
   import X from '@lucide/svelte/icons/x'
-  import { onMount } from 'svelte'
+  import { onMount, untrack } from 'svelte'
+  import { closeSession, compose, initCompose, openDraftMessage, openNew } from './lib/compose.svelte'
   import { loadFirstFrame, watchInbox } from './lib/firstframe'
   import { getPref, readerMode, setPref, splitFraction, type ReaderMode } from './lib/prefs'
   import { navigate, route } from './lib/router.svelte'
@@ -33,6 +34,7 @@
   let mode = $state<ReaderMode>(readerMode())
   let split = $state(splitFraction())
   let list: ThreadList | undefined = $state()
+  let reader: Reader | undefined = $state()
   let content: HTMLElement | undefined = $state()
   let moveIds = $state<number[] | null>(null)
   let deleteIds = $state<number[] | null>(null)
@@ -48,6 +50,7 @@
   const effMode = $derived(narrow ? 'full' : mode)
   const seed = $derived(ff && folderId === ff.inboxId ? ff.rows : null)
   const open = $derived(route.thread != null)
+  const inlineHere = $derived(!!compose.session && compose.session.threadId != null && compose.session.threadId === route.thread && !narrow)
 
   async function reloadFolders() {
     const f = await store.folders()
@@ -56,6 +59,7 @@
 
   onMount(() => {
     store.connect()
+    initCompose()
     void reloadFolders()
     fetch('/api/v1/me', { headers: { 'X-Requested-With': 'XMLHttpRequest' }, credentials: 'same-origin' })
       .then((r) => {
@@ -89,7 +93,25 @@
     document.title = title ? `${title} · Relay` : 'Relay'
   })
 
+  $effect(() => {
+    const t = route.thread
+    untrack(() => {
+      const s = compose.session
+      if (s && s.threadId != null && s.threadId !== t) closeSession()
+    })
+  })
+
+  async function openDraftThread(id: number) {
+    const v = await store.thread(id)
+    const last = v?.messages[v.messages.length - 1]
+    if (last) void openDraftMessage(last.id)
+  }
+
   function openThread(id: number) {
+    if (folderRole === 'drafts') {
+      void openDraftThread(id)
+      return
+    }
     navigate(route.folder, id, route.thread != null)
     drawer = false
   }
@@ -136,9 +158,9 @@
   }
 
   function onKey(e: KeyboardEvent) {
-    if (e.ctrlKey || e.metaKey || e.altKey || lock !== 'owner' || moveIds || deleteIds) return
+    if (e.ctrlKey || e.metaKey || e.altKey || lock !== 'owner' || moveIds || deleteIds || (compose.session && !inlineHere)) return
     const t = e.target as HTMLElement
-    if (t.closest('input, textarea, select, [contenteditable="true"]')) return
+    if (t.closest('input, textarea, select, [contenteditable="true"], .composer')) return
     if (e.key === 'Escape' && selected) {
       list?.clearSelection()
       e.preventDefault()
@@ -188,6 +210,15 @@
         break
       case 'z':
         void undo()
+        break
+      case 'c':
+        void openNew()
+        break
+      case 'r':
+      case 'a':
+      case 'f':
+        if (!open) return
+        void reader?.startReply(e.key === 'r' ? 'reply' : e.key === 'a' ? 'reply_all' : 'forward')
         break
       case 'x':
         list?.toggleSelect()
@@ -242,7 +273,7 @@
   {#if narrow ? drawer : sidebarOpen}
     {#if narrow}<button class="scrim" aria-label="Close menu" onclick={() => (drawer = false)}></button>{/if}
     <aside class:drawer={narrow}>
-      <Sidebar {folders} active={folderId} {status} onSelect={selectFolder} />
+      <Sidebar {folders} active={folderId} {status} onSelect={selectFolder} onCompose={() => void openNew()} />
     </aside>
   {/if}
 
@@ -300,6 +331,8 @@
       <div class="pane {effMode}" onclick={(e) => effMode === 'center' && e.target === e.currentTarget && closeThread()} style="--split: {split * 100}%">
         <div class="card">
           <Reader
+            bind:this={reader}
+            inline={inlineHere}
             threadId={route.thread}
             mode={effMode}
             {narrow}
@@ -342,6 +375,14 @@
         list?.act('delete_forever', { ids })
       }}
     />
+  {/if}
+
+  {#if compose.session && !inlineHere}
+    {#key compose.session.key}
+      {#await import('./ui/Composer.svelte') then { default: Composer }}
+        <Composer session={compose.session} variant="modal" {narrow} />
+      {/await}
+    {/key}
   {/if}
 
   <Toast />

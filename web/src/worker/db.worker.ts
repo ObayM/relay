@@ -1,5 +1,8 @@
 import sqlite3InitModule, { type Database, type Sqlite3Static } from '@sqlite.org/sqlite-wasm'
-import type { ActRequest, BucketRange, WorkerEvent } from '../lib/types'
+import type { Draft, SendRequest } from '../lib/proto'
+import type { ActRequest, BucketRange, Contact, WorkerEvent } from '../lib/types'
+import { contacts } from './contacts'
+import { deleteDraft, dirtyDrafts, dropQueuedSend, getDraft, markClean, putDraft, queueSend, queuedSends } from './drafts'
 import { MailDb } from './mail'
 import { Sync } from './sync'
 
@@ -7,6 +10,9 @@ const MB = 1024 * 1024
 const scope = self as unknown as { postMessage(m: unknown): void; onmessage: ((e: MessageEvent) => void) | null }
 const emit = (e: WorkerEvent) => scope.postMessage(e)
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+const CONTACTS_TTL_MS = 60_000
+
+let contactCache: { at: number; list: Contact[] } | null = null
 
 let mail: MailDb
 let sync: Sync
@@ -54,6 +60,19 @@ const handlers: Record<string, (...a: any[]) => unknown> = {
   body: (id: number) => sync.body(id),
   prefetchThreads: (ids: number[]) => sync.prefetchThreads(ids),
   view: (folder: number | null) => sync.view(folder),
+  contacts: () => {
+    const now = Date.now()
+    if (!contactCache || now - contactCache.at > CONTACTS_TTL_MS) contactCache = { at: now, list: contacts(mail, now) }
+    return contactCache.list
+  },
+  draftPut: (draft: Draft, dirty: boolean) => putDraft(mail, draft, dirty),
+  draftGet: (id: string) => getDraft(mail, id),
+  draftDelete: (id: string) => deleteDraft(mail, id),
+  draftsDirty: () => dirtyDrafts(mail),
+  draftClean: (id: string, updatedAt: number) => markClean(mail, id, updatedAt),
+  sendQueue: (req: SendRequest) => queueSend(mail, req),
+  sendQueued: () => queuedSends(mail),
+  sendDrop: (draftId: string) => dropQueuedSend(mail, draftId),
   getMeta: (key: string) => mail.getMeta(key),
   setMeta: (key: string, value: string) => mail.setMeta(key, value),
   status: () => sync.status(),

@@ -13,6 +13,7 @@
   import Star from '@lucide/svelte/icons/star'
   import Trash from '@lucide/svelte/icons/trash'
   import { untrack } from 'svelte'
+  import { compose, openReply } from '../lib/compose.svelte'
   import { addRule } from '../lib/images'
   import { flags, type MessageHeader } from '../lib/proto'
   import type { ReaderMode } from '../lib/prefs'
@@ -25,6 +26,7 @@
   const FOLD_OVER = 4
 
   let {
+    inline,
     threadId,
     mode,
     narrow,
@@ -37,6 +39,7 @@
     onMove,
     onDelete,
   }: {
+    inline: boolean
     threadId: number
     mode: ReaderMode
     narrow: boolean
@@ -101,6 +104,12 @@
   )
 
   void store.imageRules().then((r) => (rules = r))
+
+  export async function startReply(kind: 'reply' | 'reply_all' | 'forward', m?: MessageHeader) {
+    const msg = m ?? view?.messages[view.messages.length - 1]
+    if (!msg) return
+    await openReply(kind, msg, await store.body(msg.id), threadId)
+  }
 
   function toggle(id: number) {
     const next = new Set(expanded)
@@ -243,12 +252,20 @@
               {tick}
               {rules}
               onToggle={() => toggle(s.m.id)}
+              onReply={(kind) => void startReply(kind, s.m)}
               onHover={(u) => (hoverUrl = u)}
               onRule={allow}
             />
           {/if}
         {/each}
       </div>
+      {#if inline && compose.session}
+        {#key compose.session.key}
+          {#await import('./Composer.svelte') then { default: Composer }}
+            <Composer session={compose.session} variant="inline" {narrow} />
+          {/await}
+        {/key}
+      {/if}
     {/if}
   </div>
 

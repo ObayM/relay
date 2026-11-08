@@ -115,6 +115,7 @@ export type ServerMsg =
   | { t: 'bodies'; items: Body[] }
   | { t: 'reset' }
   | { t: 'op_failed'; op_id: string; reason: string }
+  | { t: 'outbox'; item: OutboxItem }
   | { t: 'sync_progress'; folder: number; done: number; total: number }
   | { t: 'pong' }
 
@@ -123,4 +124,58 @@ export interface Me {
   account: string
   version: string
   scopes: string[]
+}
+
+export interface Identity {
+  id: number
+  addr: string
+  name: string | null
+  signature_html: string | null
+  is_default: boolean
+}
+
+export interface DraftAttachment {
+  upload_id?: string | null
+  message_id?: number | null
+  section?: string | null
+  filename: string
+  mime: string
+  size: number
+  inline_cid?: string | null
+}
+
+export interface Draft {
+  id: string
+  reply_to: number | null
+  forward_of: number | null
+  from: Addr
+  to: Addr[]
+  cc: Addr[]
+  bcc: Addr[]
+  subject: string
+  html: string
+  attachments: DraftAttachment[]
+  updated_at: number
+}
+
+export interface Upload {
+  id: string
+  filename: string
+  mime: string
+  size: number
+}
+
+export interface SendRequest {
+  draft: Draft
+  send_at?: number | null
+}
+
+export interface OutboxItem {
+  id: string
+  draft: Draft
+  status: 'queued' | 'sending' | 'sent' | 'failed' | 'cancelled'
+  send_at: number
+  attempts: number
+  last_error: string | null
+  sent_msgid: string | null
 }

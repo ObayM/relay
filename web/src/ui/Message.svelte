@@ -1,7 +1,10 @@
 <script lang="ts">
   import File from '@lucide/svelte/icons/file'
   import FileText from '@lucide/svelte/icons/file-text'
+  import Forward from '@lucide/svelte/icons/forward'
   import Image from '@lucide/svelte/icons/image'
+  import Reply from '@lucide/svelte/icons/reply'
+  import ReplyAll from '@lucide/svelte/icons/reply-all'
   import { untrack } from 'svelte'
   import { formatFullDate, formatListDate } from '../lib/dates'
   import { blockRemoteImages, hasRemoteImages, imagesAllowed, type AllowRules } from '../lib/images'
@@ -18,6 +21,7 @@
     tick,
     rules,
     onToggle,
+    onReply,
     onHover,
     onRule,
   }: {
@@ -27,6 +31,7 @@
     tick: number
     rules: AllowRules
     onToggle: () => void
+    onReply: (kind: 'reply' | 'reply_all' | 'forward') => void
     onHover: (url: string | null) => void
     onRule: (kind: 'addr' | 'domain', value: string) => void
   } = $props()
@@ -78,6 +83,11 @@
   </button>
 {:else}
   <article class="msg">
+    <div class="actions">
+      <button onclick={() => onReply('reply')} aria-label="Reply" title="Reply (r)"><Reply size={16} strokeWidth={1.5} /></button>
+      <button onclick={() => onReply('reply_all')} aria-label="Reply all" title="Reply all (a)"><ReplyAll size={16} strokeWidth={1.5} /></button>
+      <button onclick={() => onReply('forward')} aria-label="Forward" title="Forward (f)"><Forward size={16} strokeWidth={1.5} /></button>
+    </div>
     <button class="head" onclick={onToggle}>
       <span class="who">{fullName(m.from)}{#if m.from?.name}{" "}<span class="addr">&lt;{addr}&gt;</span>{/if}</span>
       <span class="when">{m.date ? formatFullDate(m.date) : ''}</span>
@@ -154,7 +164,33 @@
     color: var(--text-2);
   }
   .msg {
+    position: relative;
     padding: 4px 12px 16px;
+  }
+  .actions {
+    position: absolute;
+    top: 6px;
+    right: 8px;
+    z-index: 1;
+    display: flex;
+  }
+  .actions button {
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    border-radius: var(--radius);
+    color: var(--text-2);
+  }
+  .actions button:hover {
+    background: var(--hover);
+    color: var(--text);
+  }
+  @media (max-width: 899px) {
+    .actions button {
+      width: 44px;
+      height: 44px;
+    }
   }
   .head {
     width: 100%;
@@ -162,8 +198,13 @@
     flex-wrap: wrap;
     align-items: baseline;
     gap: 2px 12px;
-    padding: 8px 0;
+    padding: 8px 96px 8px 0;
     text-align: left;
+  }
+  @media (max-width: 899px) {
+    .head {
+      padding-right: 140px;
+    }
   }
   .head .who {
     flex: 1;

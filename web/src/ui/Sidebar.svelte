@@ -8,11 +8,13 @@
     active,
     status,
     onSelect,
+    onCompose,
   }: {
     folders: FolderRow[]
     active: number | null
     status: SyncStatus
     onSelect: (id: number) => void
+    onCompose: () => void
   } = $props()
 
   const ROLES = ['inbox', 'snoozed', 'drafts', 'sent', 'archive', 'spam', 'trash']
@@ -33,6 +35,7 @@
 
 <nav class="side" aria-label="Folders">
   <div class="brand">Relay</div>
+  <button class="compose" onclick={onCompose} title="Compose (c)">Compose</button>
   <ul>
     {#each main as f (f.id)}
       <li>
@@ -87,6 +90,17 @@
     padding: 8px 12px 12px;
     font-weight: 600;
     font-size: 15px;
+  }
+  .compose {
+    height: 32px;
+    margin-bottom: 8px;
+    border-radius: var(--radius);
+    background: var(--accent);
+    color: #fff;
+    font-weight: 500;
+  }
+  .compose:hover {
+    filter: brightness(1.08);
   }
   ul {
     list-style: none;

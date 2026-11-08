@@ -1,4 +1,4 @@
-import type { Addr, Folder, MessageHeader, Thread } from './proto'
+import type { Addr, Draft, Folder, MessageHeader, OutboxItem, SendRequest, Thread } from './proto'
 
 export interface Invalidation {
   tables: string[]
@@ -59,4 +59,21 @@ export type WorkerEvent =
   | ({ ev: 'inval' } & Invalidation)
   | ({ ev: 'status' } & SyncStatus)
   | { ev: 'toast'; text: string }
+  | { ev: 'outbox'; item: OutboxItem }
   | { ev: 'unauth' }
+
+export interface Contact {
+  addr: string
+  name: string | null
+  score: number
+}
+
+export interface LocalDraft {
+  draft: Draft
+  dirty: boolean
+}
+
+export interface QueuedSend {
+  request: SendRequest
+  createdAt: number
+}
