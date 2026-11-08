@@ -110,16 +110,28 @@ pub fn save_folder_state(
     uidvalidity: u32,
     uidnext: Option<u32>,
     highestmodseq: Option<u64>,
-    total: u32,
 ) -> Result<()> {
     let changed = conn.execute(
-        "UPDATE folders SET uidvalidity = ?1, uidnext = ?2, highestmodseq = ?3, total = ?4,
-                unread = (SELECT COUNT(*) FROM messages WHERE folder_id = ?5 AND flags & 1 = 0)
-         WHERE id = ?5 AND (uidvalidity IS NOT ?1 OR uidnext IS NOT ?2 OR highestmodseq IS NOT ?3 OR total IS NOT ?4
-                OR unread IS NOT (SELECT COUNT(*) FROM messages WHERE folder_id = ?5 AND flags & 1 = 0))",
-        params![uidvalidity, uidnext, highestmodseq.map(|m| m as i64), total, id],
+        "UPDATE folders SET uidvalidity = ?1, uidnext = ?2, highestmodseq = ?3
+         WHERE id = ?4 AND (uidvalidity IS NOT ?1 OR uidnext IS NOT ?2 OR highestmodseq IS NOT ?3)",
+        params![uidvalidity, uidnext, highestmodseq.map(|m| m as i64), id],
     )?;
     conn.execute("UPDATE folders SET last_sync_at = ? WHERE id = ?", params![now_ms(), id])?;
+    if changed > 0 {
+        log_change(conn, "folder", id, "upsert")?;
+    }
+    refresh_counts(conn, id)
+}
+
+/// Counts come from local rows, so they follow optimistic moves before IMAP catches up.
+pub fn refresh_counts(conn: &Connection, id: i64) -> Result<()> {
+    let changed = conn
+        .prepare_cached(
+            "UPDATE folders SET total = c.total, unread = c.unread
+             FROM (SELECT COUNT(*) AS total, COALESCE(SUM(flags & 1 = 0), 0) AS unread FROM messages WHERE folder_id = ?1) c
+             WHERE id = ?1 AND (folders.total IS NOT c.total OR folders.unread IS NOT c.unread)",
+        )?
+        .execute([id])?;
     if changed > 0 {
         log_change(conn, "folder", id, "upsert")?;
     }

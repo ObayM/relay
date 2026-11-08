@@ -132,7 +132,16 @@ fn merge(conn: &Connection, threads: &BTreeSet<i64>) -> Result<i64> {
 /// Recomputes `threads` and `thread_folders` for the given threads, deleting empty ones.
 pub fn recompute(conn: &Connection, threads: impl IntoIterator<Item = i64>) -> Result<()> {
     let unique: BTreeSet<i64> = threads.into_iter().collect();
+    let mut folders = BTreeSet::new();
+    let mut touched = |conn: &Connection, t: i64| -> Result<()> {
+        let mut q = conn.prepare_cached("SELECT folder_id FROM thread_folders WHERE thread_id = ?")?;
+        for f in q.query_map([t], |r| r.get::<_, i64>(0))? {
+            folders.insert(f?);
+        }
+        Ok(())
+    };
     for t in unique {
+        touched(conn, t)?;
         let (n, first, last, unread, starred, attach): (i64, Option<i64>, Option<i64>, i64, i64, i64) = conn
             .prepare_cached(
                 "SELECT COUNT(DISTINCT COALESCE(msgid, id)), MIN(date), MAX(date),
@@ -188,7 +197,11 @@ pub fn recompute(conn: &Connection, threads: impl IntoIterator<Item = i64>) -> R
              FROM messages WHERE thread_id = ? GROUP BY folder_id",
         )?
         .execute([t])?;
+        touched(conn, t)?;
         log_change(conn, "thread", t, "upsert")?;
+    }
+    for f in folders {
+        super::store::refresh_counts(conn, f)?;
     }
     Ok(())
 }

@@ -166,11 +166,11 @@ fn folder_state_logs_only_real_changes() {
     let (db, inbox, _) = setup();
     let c = db.mail();
     let logged = |c: &Connection| count(c, "SELECT COUNT(*) FROM changes WHERE kind = 'folder'");
-    store::save_folder_state(&c, inbox, 7, Some(10), Some(3), 0).unwrap();
+    store::save_folder_state(&c, inbox, 7, Some(10), Some(3)).unwrap();
     let n = logged(&c);
-    store::save_folder_state(&c, inbox, 7, Some(10), Some(3), 0).unwrap();
+    store::save_folder_state(&c, inbox, 7, Some(10), Some(3)).unwrap();
     assert_eq!(logged(&c), n);
-    store::save_folder_state(&c, inbox, 7, Some(11), Some(4), 0).unwrap();
+    store::save_folder_state(&c, inbox, 7, Some(11), Some(4)).unwrap();
     assert_eq!(logged(&c), n + 1);
 }
 
@@ -212,6 +212,8 @@ fn optimistic_move_keeps_server_location() {
     assert!(store::local_uids(&c, archive).unwrap().is_empty());
     assert_eq!(count(&c, &format!("SELECT count(*) FROM thread_folders WHERE folder_id = {archive}")), 1);
     assert_eq!(count(&c, &format!("SELECT count(*) FROM thread_folders WHERE folder_id = {inbox}")), 0);
+    assert_eq!(count(&c, &format!("SELECT total * 10 + unread FROM folders WHERE id = {inbox}")), 0);
+    assert_eq!(count(&c, &format!("SELECT total * 10 + unread FROM folders WHERE id = {archive}")), 11);
 
     let crate::api::rows::Since::Changes(ch) = crate::api::rows::changes_since(&c, before, 100).unwrap() else { panic!() };
     assert_eq!(ch.ops, vec!["op1".to_string()]);

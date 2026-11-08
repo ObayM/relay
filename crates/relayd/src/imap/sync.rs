@@ -157,7 +157,7 @@ impl Worker {
         }
 
         let conn = self.db.mail();
-        store::save_folder_state(&conn, folder_id, sel.uidvalidity, sel.uidnext, sel.highestmodseq, sel.exists)?;
+        store::save_folder_state(&conn, folder_id, sel.uidvalidity, sel.uidnext, sel.highestmodseq)?;
         Ok(())
     }
 
