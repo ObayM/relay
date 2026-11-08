@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { cpSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { svelte } from '@sveltejs/vite-plugin-svelte'
 import type { Plugin } from 'vite'
@@ -27,8 +27,19 @@ function swPlugin(): Plugin {
   }
 }
 
+/** pdf.js loads these on demand for PDFs that use the standard 14 fonts without embedding them (most generated invoices). */
+function pdfFontsPlugin(): Plugin {
+  return {
+    name: 'relay-pdf-fonts',
+    apply: 'build',
+    writeBundle(options) {
+      cpSync(new URL('./node_modules/pdfjs-dist/standard_fonts', import.meta.url), join(options.dir!, 'assets/pdf-fonts'), { recursive: true })
+    },
+  }
+}
+
 export default defineConfig({
-  plugins: [svelte(), swPlugin()],
+  plugins: [svelte(), pdfFontsPlugin(), swPlugin()],
   server: {
     proxy: {
       '/api': { target: 'http://127.0.0.1:8110', ws: true },

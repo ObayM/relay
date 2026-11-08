@@ -63,6 +63,17 @@
   })
 
   let confirming = $state(false)
+  let previewAt = $state<number | null>(null)
+
+  function openChip(e: MouseEvent, i: number, p: Part) {
+    if (e.ctrlKey || e.metaKey || e.button !== 0) return
+    e.preventDefault()
+    if (!e.shiftKey) return void (previewAt = i)
+    const a = document.createElement('a')
+    a.href = `/api/v1/messages/${m.id}/parts/${p.section}`
+    a.download = p.filename ?? `part-${p.section}`
+    a.click()
+  }
 
   $effect(() => {
     if (expanded && m.can_unsubscribe) void loadUnsubscribed()
@@ -134,9 +145,9 @@
       {/if}
       {#if attachments.length}
         <div class="chips">
-          {#each attachments as p (p.section)}
+          {#each attachments as p, i (p.section)}
             {@const Icon = icon(p)}
-            <a class="chip" href="/api/v1/messages/{m.id}/parts/{p.section}" target="_blank" rel="noopener">
+            <a class="chip" href="/api/v1/messages/{m.id}/parts/{p.section}" target="_blank" rel="noopener" title="Preview (Shift+click downloads)" onclick={(e) => openChip(e, i, p)}>
               <Icon size={16} strokeWidth={1.5} />
               <span class="fname">{p.filename ?? `part ${p.section}`}</span>
               <span class="size">{formatSize(p.size)}</span>
@@ -151,6 +162,12 @@
     {/if}
     </div>
   </article>
+{/if}
+
+{#if previewAt != null}
+  {#await import('./Preview.svelte') then { default: Preview }}
+    <Preview items={attachments} start={previewAt} messageId={m.id} onClose={() => (previewAt = null)} />
+  {/await}
 {/if}
 
 {#if confirming}

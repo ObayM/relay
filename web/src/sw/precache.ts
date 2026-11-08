@@ -1,7 +1,10 @@
+// pdf.js is ~450 KB gzipped and only needed to preview a PDF; the worker caches it on first use instead.
+const ON_DEMAND = /^assets\/pdf[.-]/
+
 /** Absolute URLs to cache at install: every emitted file except the worker itself. Lazy chunks are in too, so compose works offline on a fresh install. */
 export function precacheUrls(files: string[], skip = ['sw.js']): string[] {
   return files
-    .filter((f) => !skip.includes(f) && !f.endsWith('.map'))
+    .filter((f) => !skip.includes(f) && !f.endsWith('.map') && !ON_DEMAND.test(f))
     .map((f) => `/${f}`)
     .sort()
 }

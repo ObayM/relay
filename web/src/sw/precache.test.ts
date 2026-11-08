@@ -20,6 +20,12 @@ describe('precacheUrls', () => {
     expect(urls).not.toContain('/sw.js')
     expect(urls.some((u) => u.endsWith('.map'))).toBe(false)
   })
+
+  it('leaves pdf.js to be cached on first use', () => {
+    const urls = precacheUrls([...files, 'assets/pdf-x.js', 'assets/pdf.worker.min-y.mjs', 'assets/Preview-z.js'])
+    expect(urls.filter((u) => u.includes('pdf'))).toEqual([])
+    expect(urls).toContain('/assets/Preview-z.js')
+  })
 })
 
 describe('swSource', () => {

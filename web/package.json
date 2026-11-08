@@ -16,7 +16,8 @@
     "@sqlite.org/sqlite-wasm": "3.53.4-build2",
     "@tiptap/core": "3.32.0",
     "@tiptap/pm": "3.32.0",
-    "@tiptap/starter-kit": "3.32.0"
+    "@tiptap/starter-kit": "3.32.0",
+    "pdfjs-dist": "6.5.438"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.3.1",
