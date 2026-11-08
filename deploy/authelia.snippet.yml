@@ -1,0 +1,15 @@
+# Merge into /etc/authelia/configuration.yml (backup first, then `authelia validate-config`).
+access_control:
+  rules:
+    - domain: mail.obayy.dev
+      policy: two_factor
+
+session:
+  cookies:
+    - domain: mail.obayy.dev
+      authelia_url: https://mail.obayy.dev/authelia
+      default_redirection_url: https://mail.obayy.dev/
+      # per-cookie lifetimes need Authelia 4.38+
+      inactivity: 1w
+      expiration: 30d
+      remember_me: 30d

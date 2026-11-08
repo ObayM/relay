@@ -1,0 +1,25 @@
+services:
+  relay:
+    image: relay:latest
+    build: { context: ., dockerfile: deploy/Dockerfile }
+    restart: unless-stopped
+    env_file: .env
+    ports: ["127.0.0.1:8110:8080"]
+    volumes:
+      - ./data:/data
+      - ./config:/config:ro
+      - ./hooks:/hooks:ro
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    mem_limit: 768m
+    read_only: true
+    tmpfs: ["/tmp"]
+    logging: { driver: json-file, options: { max-size: "10m", max-file: "3" } }
+
+  spike:
+    profiles: ["spike"]
+    image: relay-spike:latest
+    build: { context: ., dockerfile: deploy/spike.Dockerfile }
+    env_file: .env
+    volumes:
+      - ./out:/out
+    mem_limit: 512m

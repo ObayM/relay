@@ -1,0 +1,11 @@
+/target
+.env
+.env.*
+/data
+/config
+/hooks
+/out
+node_modules
+/web/dist
+.taste-skill/
+test/fixtures/private/

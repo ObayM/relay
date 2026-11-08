@@ -1,0 +1,10 @@
+{
+  "name": "Relay",
+  "short_name": "Relay",
+  "start_url": "/inbox",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#fbfaf8",
+  "theme_color": "#fbfaf8",
+  "icons": []
+}

@@ -1,0 +1,19 @@
+# Copy to /root/relay/config/hooks.toml. Commands run inside the relayd container.
+
+[[rule]]
+name = "invoices-to-telegram"
+on = ["message.received"]
+[rule.match]
+folder = "INBOX"
+from = "*@stripe.com"
+subject = "(?i)invoice|receipt"
+[rule.exec]
+cmd = ["/hooks/notify-telegram.sh"]   # argv array, no shell unless you write ["sh","-c","..."]
+timeout_secs = 20
+
+[[rule]]
+name = "all-mail-to-webhook"
+on = ["message.received", "message.sent"]
+[rule.webhook]
+url = "http://host.docker.internal:5678/webhook/mail"
+secret_env = "HOOK_SECRET_N8N"         # HMAC-SHA256 signature in X-Relay-Signature

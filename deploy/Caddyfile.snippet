@@ -1,0 +1,45 @@
+mail.obayy.dev {
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Robots-Tag "noindex, nofollow"
+		Referrer-Policy "no-referrer"
+		-Server
+	}
+	log {
+		output file /var/log/caddy/mail-access.log
+		format json
+	}
+
+	handle /authelia* {
+		reverse_proxy 127.0.0.1:9091
+	}
+
+	# CLI / scripts / agents: token auth, Authelia skipped, identity headers stripped
+	@token header Authorization "Bearer relay_*"
+	handle @token {
+		request_header -Remote-User
+		request_header -Remote-Groups
+		request_header -Remote-Email
+		request_header -Remote-Name
+		reverse_proxy 127.0.0.1:8110
+	}
+
+	@private path /api/* /proxy/*
+	handle @private {
+		forward_auth 127.0.0.1:9091 {
+			uri /authelia/api/authz/forward-auth
+			copy_headers Remote-User Remote-Groups Remote-Email Remote-Name
+		}
+		reverse_proxy 127.0.0.1:8110
+	}
+
+	# Public app shell (no data), so the PWA can always boot and redirect to login
+	handle {
+		request_header -Remote-User
+		request_header -Remote-Groups
+		request_header -Remote-Email
+		request_header -Remote-Name
+		reverse_proxy 127.0.0.1:8110
+	}
+}
