@@ -1,0 +1,26 @@
+From: Ann <ann@example.com>
+To: me@example.com
+Subject: both
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="outer"
+
+--outer
+Content-Type: multipart/alternative; boundary="inner"
+
+--inner
+Content-Type: text/plain; charset=utf-8
+
+plain version
+--inner
+Content-Type: text/html; charset=utf-8
+
+<p>html <b>version</b></p>
+--inner--
+
+--outer
+Content-Type: image/png; name="pic.png"
+Content-Disposition: attachment; filename="pic.png"
+Content-Transfer-Encoding: base64
+
+iVBORw0KGgo=
+--outer--

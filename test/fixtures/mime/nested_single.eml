@@ -1,0 +1,21 @@
+From: Ann <ann@example.com>
+To: me@example.com
+Subject: fwd single
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="top"
+
+--top
+Content-Type: text/plain; charset=utf-8
+
+see forwarded message
+--top
+Content-Type: message/rfc822
+
+From: Bob <bob@example.com>
+Subject: original
+Content-Type: application/pdf; name="solo.pdf"
+Content-Disposition: attachment; filename="solo.pdf"
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQK
+--top--
