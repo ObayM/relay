@@ -1,4 +1,5 @@
 mod config;
+mod mime;
 
 use axum::{Json, Router, routing::get};
 use relay_proto::{Health, HealthStatus};
