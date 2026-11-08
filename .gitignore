@@ -10,3 +10,6 @@ node_modules
 .taste-skill/
 test/fixtures/private/
 .claude/
+/PLAN.md
+/SPIKE.md
+/tools/
