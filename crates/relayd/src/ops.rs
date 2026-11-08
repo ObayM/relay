@@ -78,8 +78,9 @@ fn targets(conn: &Connection, req: &ActionRequest) -> Result<Vec<(i64, i64, i64)
     Ok(out)
 }
 
-/// Validates and applies an action to mail.db, then queues it. Returns false for a repeated op_id.
-pub fn apply(db: &Db, req: &ActionRequest) -> Result<bool, Rejected> {
+/// Validates and applies an action to mail.db, then queues it. Returns false for a repeated op_id, plus the
+/// change-log position that already includes the op's effects.
+pub fn apply(db: &Db, req: &ActionRequest) -> Result<(bool, i64), Rejected> {
     if req.op_id.is_empty() || req.op_id.len() > 100 {
         return Err(Rejected::BadRequest("op_id must be 1-100 characters".into()));
     }
@@ -89,7 +90,7 @@ pub fn apply(db: &Db, req: &ActionRequest) -> Result<bool, Rejected> {
         .optional()
         .map_err(anyhow::Error::from)?;
     if seen.is_some() {
-        return Ok(false);
+        return Ok((false, max_seq(&db.mail())?));
     }
 
     let conn = db.mail();
@@ -170,6 +171,7 @@ pub fn apply(db: &Db, req: &ActionRequest) -> Result<bool, Rejected> {
     tx.execute("UPDATE changes SET op_ref = ? WHERE seq > ?", params![req.op_id, before]).map_err(anyhow::Error::from)?;
 
     // mail.db commits first: if state.db fails, the next sync puts the server's truth back.
+    let seq = max_seq(&tx)?;
     let state = db.state();
     tx.commit().map_err(anyhow::Error::from)?;
     state
@@ -178,7 +180,7 @@ pub fn apply(db: &Db, req: &ActionRequest) -> Result<bool, Rejected> {
             params![req.op_id, op, serde_json::to_string(&args).map_err(anyhow::Error::from)?, now_ms()],
         )
         .map_err(anyhow::Error::from)?;
-    Ok(true)
+    Ok((true, seq))
 }
 
 fn set_flags(conn: &Connection, id: i64, flags: i64) -> Result<Option<i64>> {

@@ -192,8 +192,9 @@ fn optimistic_move_keeps_server_location() {
     let t = insert(&db.mail(), msg(inbox, 5, "a@x", &[], "ali@x.com", "Plans", 1000, 0));
     let before = super::max_seq(&db.mail()).unwrap();
 
-    assert!(crate::ops::apply(&db, &action("op1", "archive", t, Some(inbox))).unwrap());
-    assert!(!crate::ops::apply(&db, &action("op1", "archive", t, Some(inbox))).unwrap());
+    assert!(crate::ops::apply(&db, &action("op1", "archive", t, Some(inbox))).unwrap().0);
+    let (again, seq) = crate::ops::apply(&db, &action("op1", "archive", t, Some(inbox))).unwrap();
+    assert!(!again && seq > before);
     assert!(matches!(
         crate::ops::apply(&db, &action("op2", "archive", t, None)),
         Err(crate::ops::Rejected::BadRequest(_))

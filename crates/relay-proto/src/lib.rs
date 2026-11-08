@@ -201,6 +201,8 @@ pub struct ActionRequest {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ActionAccepted {
     pub op_id: String,
+    /// The op's effects are in the change log up to here; drop optimistic state once the cursor reaches it.
+    pub seq: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

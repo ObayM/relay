@@ -243,11 +243,11 @@ async fn actions(
         return Err(AppError::forbidden("token lacks the write scope"));
     }
     let db = st.db.clone();
-    let r = tokio::task::spawn_blocking(move || ops::apply(&db, &req).map(|_| req.op_id)).await?;
+    let r = tokio::task::spawn_blocking(move || ops::apply(&db, &req).map(|(_, seq)| (req.op_id, seq))).await?;
     match r {
-        Ok(op_id) => {
+        Ok((op_id, seq)) => {
             let _ = st.engine.jobs.send(Job::Ops);
-            Ok((StatusCode::ACCEPTED, Json(ActionAccepted { op_id })))
+            Ok((StatusCode::ACCEPTED, Json(ActionAccepted { op_id, seq })))
         }
         Err(ops::Rejected::BadRequest(m)) => Err(AppError::bad(m)),
         Err(ops::Rejected::NotFound(m)) => Err(AppError(StatusCode::NOT_FOUND, "not_found", m)),
