@@ -112,14 +112,18 @@ pub fn save_folder_state(
     highestmodseq: Option<u64>,
     total: u32,
 ) -> Result<()> {
-    conn.execute(
+    let changed = conn.execute(
         "UPDATE folders SET uidvalidity = ?1, uidnext = ?2, highestmodseq = ?3, total = ?4,
-                unread = (SELECT COUNT(*) FROM messages WHERE folder_id = ?6 AND flags & 1 = 0),
-                last_sync_at = ?5
-         WHERE id = ?6",
-        params![uidvalidity, uidnext, highestmodseq.map(|m| m as i64), total, now_ms(), id],
+                unread = (SELECT COUNT(*) FROM messages WHERE folder_id = ?5 AND flags & 1 = 0)
+         WHERE id = ?5 AND (uidvalidity IS NOT ?1 OR uidnext IS NOT ?2 OR highestmodseq IS NOT ?3 OR total IS NOT ?4
+                OR unread IS NOT (SELECT COUNT(*) FROM messages WHERE folder_id = ?5 AND flags & 1 = 0))",
+        params![uidvalidity, uidnext, highestmodseq.map(|m| m as i64), total, id],
     )?;
-    log_change(conn, "folder", id, "upsert")
+    conn.execute("UPDATE folders SET last_sync_at = ? WHERE id = ?", params![now_ms(), id])?;
+    if changed > 0 {
+        log_change(conn, "folder", id, "upsert")?;
+    }
+    Ok(())
 }
 
 pub fn local_uids(conn: &Connection, folder_id: i64) -> Result<Vec<u32>> {

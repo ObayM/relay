@@ -1,5 +1,5 @@
 CREATE TABLE folders(
-  id INTEGER PRIMARY KEY,
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
   path TEXT UNIQUE NOT NULL,
   name TEXT NOT NULL,
   role TEXT,
@@ -11,7 +11,7 @@ CREATE TABLE folders(
 );
 
 CREATE TABLE messages(
-  id INTEGER PRIMARY KEY,
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
   folder_id INTEGER NOT NULL, uid INTEGER NOT NULL, modseq INTEGER,
   msgid TEXT,
   thread_id INTEGER,
@@ -38,7 +38,7 @@ CREATE INDEX messages_subject_norm ON messages(subject_norm, date);
 CREATE INDEX messages_body_pending ON messages(body_state) WHERE body_state = 0;
 
 CREATE TABLE threads(
-  id INTEGER PRIMARY KEY,
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
   subject TEXT,
   first_date INTEGER, last_date INTEGER,
   participants_json TEXT,

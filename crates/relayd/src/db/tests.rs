@@ -147,3 +147,29 @@ fn fts_finds_headers_before_body() {
     store::delete_uids(&c, inbox, &[1]).unwrap();
     assert_eq!(count(&c, "SELECT COUNT(*) FROM messages_fts WHERE messages_fts MATCH 'quarterly'"), 0);
 }
+
+#[test]
+fn ids_are_never_reused() {
+    let (db, inbox, _) = setup();
+    let c = db.mail();
+    let t1 = insert(&c, msg(inbox, 1, "a@x", &[], "ali@x.com", "One", 1000, 0));
+    let m1: i64 = count(&c, "SELECT MAX(id) FROM messages");
+    let threads = store::delete_uids(&c, inbox, &[1]).unwrap();
+    thread::recompute(&c, threads).unwrap();
+    let t2 = insert(&c, msg(inbox, 2, "b@x", &[], "bo@x.com", "Two", 2000, 0));
+    assert!(t2 > t1);
+    assert!(count(&c, "SELECT MAX(id) FROM messages") > m1);
+}
+
+#[test]
+fn folder_state_logs_only_real_changes() {
+    let (db, inbox, _) = setup();
+    let c = db.mail();
+    let logged = |c: &Connection| count(c, "SELECT COUNT(*) FROM changes WHERE kind = 'folder'");
+    store::save_folder_state(&c, inbox, 7, Some(10), Some(3), 0).unwrap();
+    let n = logged(&c);
+    store::save_folder_state(&c, inbox, 7, Some(10), Some(3), 0).unwrap();
+    assert_eq!(logged(&c), n);
+    store::save_folder_state(&c, inbox, 7, Some(11), Some(4), 0).unwrap();
+    assert_eq!(logged(&c), n + 1);
+}
