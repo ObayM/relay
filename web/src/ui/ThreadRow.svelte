@@ -25,6 +25,7 @@
     selecting,
     me,
     now,
+    wake = true,
     hit = null,
     onclick,
     onprefetch,
@@ -41,6 +42,8 @@
     selecting: boolean
     me: string
     now: number
+    /** Show the snooze wake time instead of the date (the Snoozed list and search). */
+    wake?: boolean
     hit?: HitText | null
     onclick: () => void
     onprefetch: (id: number) => void
@@ -50,7 +53,8 @@
   } = $props()
 
   const parts = $derived(hit ? segments(hit.text, hit.marks) : null)
-  const when = $derived(!row ? '' : row.snoozeUntil ? formatWake(row.snoozeUntil, now) : row.date ? formatListDate(row.date, now) : '')
+  const waking = $derived(wake && !!row?.snoozeUntil)
+  const when = $derived(!row ? '' : waking ? formatWake(row.snoozeUntil!, now) : row.date ? formatListDate(row.date, now) : '')
   const badge = $derived(row?.badge === 'snoozed' ? 'Snoozed' : row?.badge === 'no_reply' ? 'No reply yet' : null)
 
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -168,7 +172,7 @@
         <div class="two">
           <div class="l1">
             <span class="from">{senderSummary(row.participants, row.count, me)}</span>
-            <span class="date" class:wake={row.snoozeUntil}>{when}</span>
+            <span class="date" class:wake={waking}>{when}</span>
           </div>
           <div class="l2">
             <span class="text">{#if badge}<span class="badge">{badge}</span>{/if}<span class="subj">{row.subject || '(no subject)'}</span><span class="snip">{' · '}{@render snippet(row.snippet)}</span></span>
@@ -181,7 +185,7 @@
         <span class="text">{#if badge}<span class="badge">{badge}</span>{/if}<span class="subj">{row.subject || '(no subject)'}</span><span class="snip">{' · '}{@render snippet(row.snippet)}</span></span>
         {#if row.attach}<Paperclip size={16} strokeWidth={1.5} />{/if}
         {#if row.starred}<Star size={16} strokeWidth={1.5} class="star" />{/if}
-        <span class="date" class:wake={row.snoozeUntil}>{when}</span>
+        <span class="date" class:wake={waking}>{when}</span>
         {#if hover}
         <span class="acts">
           <button aria-label="Archive" title="Archive (e)" onclick={(e) => act(e, 'archive')}><Archive size={16} strokeWidth={1.5} /></button>

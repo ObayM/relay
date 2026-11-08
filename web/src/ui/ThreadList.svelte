@@ -471,6 +471,7 @@
       {:else}
         <ThreadRowView
           row={rowAt(it.index)}
+          wake={folderRole === 'snoozed'}
           top={it.top}
           height={rowH}
           {compact}
