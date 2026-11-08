@@ -4,6 +4,7 @@ import type { ActRequest, BucketRange, Contact, WorkerEvent } from '../lib/types
 import { contacts } from './contacts'
 import { deleteDraft, dirtyDrafts, dropQueuedSend, getDraft, markClean, putDraft, queueSend, queuedSends } from './drafts'
 import { MailDb } from './mail'
+import { foundRows, searchLocal } from './search'
 import { Sync } from './sync'
 
 const MB = 1024 * 1024
@@ -74,6 +75,8 @@ const handlers: Record<string, (...a: any[]) => unknown> = {
     if (!contactCache || now - contactCache.at > CONTACTS_TTL_MS) contactCache = { at: now, list: contacts(mail, now) }
     return contactCache.list
   },
+  searchLocal: (q: string, limit: number) => searchLocal(mail, q, Date.now(), limit),
+  threadRows: (ids: number[]) => foundRows(mail, ids),
   draftPut: (draft: Draft, dirty: boolean) => putDraft(mail, draft, dirty),
   draftGet: (id: string) => getDraft(mail, id),
   draftDelete: (id: string) => deleteDraft(mail, id),

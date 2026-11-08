@@ -1,6 +1,6 @@
 import type { Body, Draft, OutboxItem, SendRequest } from './proto'
 import type { AllowRules } from './images'
-import type { ActRequest, ActResult, BucketRange, Contact, FolderRow, GroupCount, Invalidation, SyncStatus, ThreadRow, ThreadView, WorkerEvent } from './types'
+import type { ActRequest, ActResult, BucketRange, Contact, FolderRow, FoundRow, GroupCount, Invalidation, LocalSearch, SyncStatus, ThreadRow, ThreadView, WorkerEvent } from './types'
 
 /** `leader` owns the DB worker; `follower` tabs send their calls to the leader's worker over the bus. */
 export type LockState = 'pending' | 'leader' | 'follower'
@@ -270,6 +270,14 @@ export class Store {
 
   setMeta(key: string, value: string) {
     return this.call<void>('setMeta', key, value)
+  }
+
+  searchLocal(q: string, limit: number) {
+    return this.call<LocalSearch>('searchLocal', q, limit)
+  }
+
+  threadRows(ids: number[]) {
+    return this.call<FoundRow[]>('threadRows', ids)
   }
 
   contacts() {

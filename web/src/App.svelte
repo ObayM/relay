@@ -11,12 +11,15 @@
   import { loadFirstFrame, watchInbox } from './lib/firstframe'
   import { getPref, readerMode, setPref, splitFraction, type ReaderMode } from './lib/prefs'
   import { navigate, route } from './lib/router.svelte'
+  import { clearSearch, initSearch, rememberQuery, search } from './lib/search.svelte'
   import { redirectToLogin, store } from './lib/store'
   import type { FolderRow, SyncStatus } from './lib/types'
   import { showToast, undo } from './lib/undo.svelte'
   import Confirm from './ui/Confirm.svelte'
   import FolderPicker from './ui/FolderPicker.svelte'
   import Reader from './ui/Reader.svelte'
+  import SearchBar from './ui/SearchBar.svelte'
+  import SearchList from './ui/SearchList.svelte'
   import Sidebar from './ui/Sidebar.svelte'
   import ThreadList from './ui/ThreadList.svelte'
   import Toast from './ui/Toast.svelte'
@@ -33,6 +36,8 @@
   let mode = $state<ReaderMode>(readerMode())
   let split = $state(splitFraction())
   let list: ThreadList | undefined = $state()
+  let found: SearchList | undefined = $state()
+  let bar: SearchBar | undefined = $state()
   let reader: Reader | undefined = $state()
   let content: HTMLElement | undefined = $state()
   let moveIds = $state<number[] | null>(null)
@@ -44,8 +49,10 @@
   const folderId = $derived(route.folder === 'inbox' ? inboxId : route.folder)
   const folder = $derived(folders.find((f) => f.id === folderId))
   const folderRole = $derived(folder?.role ?? null)
-  const selected = $derived(list?.selectionCount() ?? 0)
-  const title = $derived(route.folder === 'inbox' ? 'Inbox' : (folder?.name ?? ''))
+  const searching = $derived(search.q.trim() !== '')
+  const cur = $derived(searching ? found : list)
+  const selected = $derived(cur?.selectionCount() ?? 0)
+  const title = $derived(searching ? 'Search' : route.folder === 'inbox' ? 'Inbox' : (folder?.name ?? ''))
   const effMode = $derived(narrow ? 'full' : mode)
   const seed = $derived(ff && folderId === ff.inboxId ? ff.rows : null)
   const open = $derived(route.thread != null)
@@ -59,6 +66,7 @@
   onMount(() => {
     store.connect()
     initCompose()
+    initSearch()
     void reloadFolders()
     fetch('/api/v1/me', { headers: { 'X-Requested-With': 'XMLHttpRequest' }, credentials: 'same-origin' })
       .then((r) => {
@@ -106,7 +114,8 @@
   }
 
   function openThread(id: number) {
-    if (folderRole === 'drafts') {
+    if (searching) rememberQuery(search.q)
+    else if (folderRole === 'drafts') {
       void openDraftThread(id)
       return
     }
@@ -137,20 +146,20 @@
     setPref('sidebar', sidebarOpen ? 'open' : 'closed')
   }
 
-  function askMove(ids = list?.targetIds() ?? []) {
+  function askMove(ids = cur?.targetIds() ?? []) {
     if (ids.length) moveIds = ids
   }
 
   function askTrash() {
-    if (folderRole !== 'trash') return list?.act('trash')
-    const ids = list?.targetIds() ?? []
+    if (searching || folderRole !== 'trash') return cur?.act('trash')
+    const ids = cur?.targetIds() ?? []
     if (ids.length) deleteIds = ids
   }
 
   function selectKey(key: string) {
-    if (key === 'a') void list?.selectAll()
-    else if (key === 'u') void list?.selectAll(true)
-    else if (key === 'n') list?.clearSelection()
+    if (key === 'a') void cur?.selectAll()
+    else if (key === 'u') void cur?.selectAll(true)
+    else if (key === 'n') cur?.clearSelection()
     else return false
     return true
   }
@@ -160,7 +169,7 @@
     const t = e.target as HTMLElement
     if (t.closest('input, textarea, select, [contenteditable="true"], .composer')) return
     if (e.key === 'Escape' && selected) {
-      list?.clearSelection()
+      cur?.clearSelection()
       e.preventDefault()
       return
     }
@@ -172,36 +181,36 @@
     }
     switch (e.key) {
       case 'j':
-        list?.move(1)
+        cur?.move(1)
         break
       case 'k':
-        list?.move(-1)
+        cur?.move(-1)
         break
       case 'o':
-        list?.openCursor()
+        cur?.openCursor()
         break
       case 'Enter':
         if (t.closest('button, a, summary')) return
-        list?.openCursor()
+        cur?.openCursor()
         break
       case 'e':
-        list?.act('archive')
+        cur?.act('archive')
         break
       case '#':
       case 'Delete':
         askTrash()
         break
       case '!':
-        list?.act(folderRole === 'spam' ? 'not_spam' : 'spam')
+        cur?.act(!searching && folderRole === 'spam' ? 'not_spam' : 'spam')
         break
       case 's':
-        list?.act(list.starOp())
+        cur?.act(cur.starOp())
         break
       case 'I':
-        list?.act('read')
+        cur?.act('read')
         break
       case 'U':
-        list?.act('unread')
+        cur?.act('unread')
         break
       case 'v':
         askMove()
@@ -212,6 +221,9 @@
       case 'c':
         void openNew()
         break
+      case '/':
+        bar?.focus()
+        break
       case 'r':
       case 'a':
       case 'f':
@@ -219,10 +231,10 @@
         void reader?.startReply(e.key === 'r' ? 'reply' : e.key === 'a' ? 'reply_all' : 'forward')
         break
       case 'x':
-        list?.toggleSelect()
+        cur?.toggleSelect()
         break
       case 'X':
-        void list?.extendSelect()
+        void cur?.extendSelect()
         break
       case '*':
         starPrefix = true
@@ -232,6 +244,7 @@
       case 'Escape':
         if (drawer) drawer = false
         else if (open) closeThread()
+        else if (searching) clearSearch()
         else return
         break
       case '[':
@@ -282,30 +295,36 @@
           <button class="menu" onclick={toggleSidebar} aria-label="Folders"><Menu size={18} strokeWidth={1.5} /></button>
         {/if}
         {#if selected}
-          <button class="bar-btn" onclick={() => list?.clearSelection()} aria-label="Clear selection" title="Clear selection (Esc)"><X size={18} strokeWidth={1.5} /></button>
+          <button class="bar-btn" onclick={() => cur?.clearSelection()} aria-label="Clear selection" title="Clear selection (Esc)"><X size={18} strokeWidth={1.5} /></button>
           <h2>{selected} selected</h2>
           <span class="grow"></span>
-          <button class="bar-btn" onclick={() => list?.act('archive')} aria-label="Archive" title="Archive (e)"><Archive size={18} strokeWidth={1.5} /></button>
+          <button class="bar-btn" onclick={() => cur?.act('archive')} aria-label="Archive" title="Archive (e)"><Archive size={18} strokeWidth={1.5} /></button>
           <button class="bar-btn" onclick={askTrash} aria-label="Trash" title="Trash (#)"><Trash size={18} strokeWidth={1.5} /></button>
           <button class="bar-btn" onclick={() => askMove()} aria-label="Move" title="Move (v)"><FolderInput size={18} strokeWidth={1.5} /></button>
-          <button class="bar-btn" onclick={() => list?.act('read')} aria-label="Mark read" title="Mark read (Shift+I)"><MailOpen size={18} strokeWidth={1.5} /></button>
-          <button class="bar-btn" onclick={() => list?.act('unread')} aria-label="Mark unread" title="Mark unread (Shift+U)"><Mail size={18} strokeWidth={1.5} /></button>
+          <button class="bar-btn" onclick={() => cur?.act('read')} aria-label="Mark read" title="Mark read (Shift+I)"><MailOpen size={18} strokeWidth={1.5} /></button>
+          <button class="bar-btn" onclick={() => cur?.act('unread')} aria-label="Mark unread" title="Mark unread (Shift+U)"><Mail size={18} strokeWidth={1.5} /></button>
         {:else}
           <h2>{title}</h2>
         {/if}
       </header>
-      <ThreadList
-        bind:this={list}
-        folder={folderId}
-        {folderRole}
-        openId={route.thread}
-        compact={narrow}
-        {me}
-        {seed}
-        empty={route.folder === 'inbox' ? 'All done.' : 'Nothing here.'}
-        onOpen={openThread}
-        onClose={closeThread}
-      />
+      <SearchBar bind:this={bar} {folders} compact={narrow} onOpen={openThread} onDown={() => found?.move(1)} />
+      <div class="swap" class:off={searching}>
+        <ThreadList
+          bind:this={list}
+          folder={folderId}
+          {folderRole}
+          openId={route.thread}
+          compact={narrow}
+          {me}
+          {seed}
+          empty={route.folder === 'inbox' ? 'All done.' : 'Nothing here.'}
+          onOpen={openThread}
+          onClose={closeThread}
+        />
+      </div>
+      {#if searching}
+        <SearchList bind:this={found} openId={route.thread} compact={narrow} {me} onOpen={openThread} onClose={closeThread} />
+      {/if}
     </div>
 
     {#if route.thread != null}
@@ -338,8 +357,8 @@
             {folderRole}
             onMode={setMode}
             onClose={closeThread}
-            onStep={(d) => list?.move(d)}
-            onAct={(op) => list?.act(op, { ids: [route.thread!] })}
+            onStep={(d) => cur?.move(d)}
+            onAct={(op) => cur?.act(op, { ids: [route.thread!] })}
             onMove={() => askMove([route.thread!])}
             onDelete={() => (deleteIds = [route.thread!])}
           />
@@ -351,12 +370,12 @@
   {#if moveIds}
     <FolderPicker
       {folders}
-      exclude={folderId}
+      exclude={searching ? null : folderId}
       onClose={() => (moveIds = null)}
       onPick={(f) => {
         const ids = moveIds!
         moveIds = null
-        list?.act('move', { ids, folderId: f.id, name: f.name })
+        cur?.act('move', { ids, folderId: f.id, name: f.name })
       }}
     />
   {/if}
@@ -370,7 +389,7 @@
       onConfirm={() => {
         const ids = deleteIds!
         deleteIds = null
-        list?.act('delete_forever', { ids })
+        cur?.act('delete_forever', { ids })
       }}
     />
   {/if}
@@ -458,6 +477,12 @@
   }
   .grow {
     flex: 1;
+  }
+  .swap {
+    display: contents;
+  }
+  .swap.off {
+    display: none;
   }
   .narrow .menu,
   .narrow .bar-btn {

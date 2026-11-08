@@ -33,6 +33,22 @@ export interface Thread {
   folders: ThreadFolder[]
 }
 
+export interface SearchHit {
+  thread_id: number
+  message_id: number
+  date: number
+  snippet: string
+  /** `[start, end)` ranges in `snippet`, in UTF-16 code units. */
+  marks: [number, number][]
+}
+
+export interface SearchResults {
+  hits: SearchHit[]
+  threads: Thread[]
+  took_ms: number
+  ignored: string[]
+}
+
 export const flags = {
   SEEN: 1,
   FLAGGED: 2,

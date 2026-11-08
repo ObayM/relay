@@ -18,6 +18,16 @@ export interface ThreadRow {
   date: number
 }
 
+/** A thread row outside a folder list; `home` is the folder holding its newest messages (the source of move ops). */
+export interface FoundRow extends ThreadRow {
+  home: number | null
+}
+
+export interface LocalSearch {
+  rows: FoundRow[]
+  ignored: string[]
+}
+
 export interface ThreadView {
   thread: Thread
   messages: MessageHeader[]

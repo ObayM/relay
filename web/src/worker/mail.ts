@@ -11,7 +11,7 @@ type Binds = SqlValue[]
 const MAIL_TABLES = ['folders', 'threads', 'thread_folders', 'messages', 'bodies']
 const TOUCH_AFTER_MS = 60_000
 
-function threadRow(r: Row): ThreadRow {
+export function threadRow(r: Row): ThreadRow {
   return {
     id: r.id as number,
     subject: r.subject as string | null,

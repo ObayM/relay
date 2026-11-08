@@ -6,6 +6,7 @@
   import Star from '@lucide/svelte/icons/star'
   import Trash from '@lucide/svelte/icons/trash'
   import { formatListDate } from '../lib/dates'
+  import { segments, type HitText } from '../lib/searchview'
   import { senderSummary } from '../lib/senders'
   import type { ThreadRow } from '../lib/types'
 
@@ -22,6 +23,7 @@
     selecting,
     me,
     now,
+    hit = null,
     onclick,
     onprefetch,
     onact,
@@ -37,12 +39,15 @@
     selecting: boolean
     me: string
     now: number
+    hit?: HitText | null
     onclick: () => void
     onprefetch: (id: number) => void
     onact: (op: string) => void
     ontoggle: () => void
     onlong: () => void
   } = $props()
+
+  const parts = $derived(hit ? segments(hit.text, hit.marks) : null)
 
   let timer: ReturnType<typeof setTimeout> | undefined
   let press: ReturnType<typeof setTimeout> | undefined
@@ -111,6 +116,10 @@
   }
 </script>
 
+{#snippet snippet(plain: string | null)}
+  {#if parts}{#each parts as p}{#if p.mark}<mark>{p.text}</mark>{:else}{p.text}{/if}{/each}{:else}{plain ?? ''}{/if}
+{/snippet}
+
 <div class="cell" style="transform: translateY({top}px); height: {height}px">
   {#if dx !== 0}
     <div class="under" class:archive={dx > 0}>
@@ -151,14 +160,14 @@
             <span class="date">{row.date ? formatListDate(row.date, now) : ''}</span>
           </div>
           <div class="l2">
-            <span class="text"><span class="subj">{row.subject || '(no subject)'}</span><span class="snip">{' · '}{row.snippet ?? ''}</span></span>
+            <span class="text"><span class="subj">{row.subject || '(no subject)'}</span><span class="snip">{' · '}{@render snippet(row.snippet)}</span></span>
             {#if row.attach}<Paperclip size={14} strokeWidth={1.5} />{/if}
             {#if row.starred}<Star size={14} strokeWidth={1.5} class="star" />{/if}
           </div>
         </div>
       {:else}
         <span class="from">{senderSummary(row.participants, row.count, me)}</span>
-        <span class="text"><span class="subj">{row.subject || '(no subject)'}</span><span class="snip">{' · '}{row.snippet ?? ''}</span></span>
+        <span class="text"><span class="subj">{row.subject || '(no subject)'}</span><span class="snip">{' · '}{@render snippet(row.snippet)}</span></span>
         {#if row.attach}<Paperclip size={16} strokeWidth={1.5} />{/if}
         {#if row.starred}<Star size={16} strokeWidth={1.5} class="star" />{/if}
         <span class="date">{row.date ? formatListDate(row.date, now) : ''}</span>
@@ -291,6 +300,11 @@
   }
   .unread .subj {
     font-weight: 500;
+  }
+  mark {
+    background: color-mix(in srgb, var(--accent) 24%, transparent);
+    color: var(--text);
+    border-radius: 2px;
   }
   .date {
     flex: none;
