@@ -323,7 +323,8 @@ async fn resolve(ctx: &Ctx, d: &Draft) -> Result<(String, Vec<mime::Part>)> {
     }
     for a in &d.attachments {
         let cid = a.inline_cid.clone().or_else(|| a.upload_id.clone().filter(|u| seen.contains(u)));
-        if cid.as_ref().is_some_and(|c| seen.contains(c)) {
+        // Already embedded, or an inline image the user deleted from the body.
+        if cid.is_some() {
             continue;
         }
         let data = if let Some(u) = &a.upload_id {
@@ -334,10 +335,7 @@ async fn resolve(ctx: &Ctx, d: &Draft) -> Result<(String, Vec<mime::Part>)> {
             None
         };
         let Some(data) = data else { bail!("attachment {} is no longer available", a.filename) };
-        if let Some(c) = &cid {
-            seen.insert(c.clone());
-        }
-        parts.push(mime::Part { mime: a.mime.clone(), filename: a.filename.clone(), data, cid });
+        parts.push(mime::Part { mime: a.mime.clone(), filename: a.filename.clone(), data, cid: None });
     }
     Ok((html, parts))
 }
