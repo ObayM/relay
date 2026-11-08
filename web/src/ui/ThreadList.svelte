@@ -11,10 +11,10 @@
 
   const CHUNK = 100
   const KEEP_CHUNKS = 12
-  const HEADER_H = 32
+  const HEADER_H = 36
   const OVERSCAN = 10
   const PULL_AT = 56
-  const FAB_ROOM = 88
+  const FAB_ROOM = 16
   const PULL_MAX = 80
 
   interface Group {
@@ -68,7 +68,7 @@
   let refreshing = $state(false)
   let pullFrom: number | null = null
 
-  const rowH = $derived(compact ? 64 : 36)
+  const rowH = $derived(compact ? 68 : 40)
   const laid = $derived(layout(groups, rowH))
   const total = $derived(groups.reduce((n, g) => n + g.count, 0))
   const totalH = $derived(laid.length ? laid[laid.length - 1].top + HEADER_H + laid[laid.length - 1].count * rowH : 0)
@@ -530,14 +530,13 @@
     top: 0;
     left: 0;
     right: 0;
-    padding: 0 12px 6px;
+    padding: 0 20px 8px;
     display: flex;
     align-items: flex-end;
     font-size: 12px;
     line-height: 16px;
-    font-weight: 600;
+    font-weight: 500;
     color: var(--text-2);
-    box-shadow: inset 0 -1px var(--divider);
     will-change: transform;
   }
   .pull {
@@ -568,7 +567,10 @@
     inset: 0;
     display: grid;
     place-items: center;
-    color: var(--text-2);
+    color: var(--text-3);
     pointer-events: none;
+  }
+  :global(.narrow) .hdr {
+    padding-left: 16px;
   }
 </style>

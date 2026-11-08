@@ -4,14 +4,20 @@
   import ArrowLeft from '@lucide/svelte/icons/arrow-left'
   import ChevronDown from '@lucide/svelte/icons/chevron-down'
   import ChevronUp from '@lucide/svelte/icons/chevron-up'
+  import Download from '@lucide/svelte/icons/download'
   import Ellipsis from '@lucide/svelte/icons/ellipsis'
   import FolderInput from '@lucide/svelte/icons/folder-input'
+  import ListFilter from '@lucide/svelte/icons/list-filter'
+  import Mail from '@lucide/svelte/icons/mail'
   import Maximize2 from '@lucide/svelte/icons/maximize-2'
   import PanelRight from '@lucide/svelte/icons/panel-right'
+  import Printer from '@lucide/svelte/icons/printer'
   import ShieldAlert from '@lucide/svelte/icons/shield-alert'
   import ShieldCheck from '@lucide/svelte/icons/shield-check'
   import Star from '@lucide/svelte/icons/star'
   import Trash from '@lucide/svelte/icons/trash'
+  import Trash2 from '@lucide/svelte/icons/trash-2'
+  import UserCheck from '@lucide/svelte/icons/user-check'
   import { tick as nextTick, untrack } from 'svelte'
   import { compose, openReply, reason, request } from '../lib/compose.svelte'
   import { addRule } from '../lib/images'
@@ -216,6 +222,13 @@
     return true
   }
 
+  /** Escape closes the ⋯ menu before it closes the thread. */
+  export function closeMenu(): boolean {
+    if (!menu) return false
+    menu = false
+    return true
+  }
+
   function pick(op: string) {
     menu = false
     onAct(op)
@@ -269,7 +282,9 @@
         <button class="click-away" aria-label="Close menu" onclick={() => (menu = false)}></button>
         <div class="popmenu menu" role="menu">
           {#if narrow}
-            <button class="popmenu-item" role="menuitem" onclick={() => pick(junk ? 'not_spam' : 'spam')}>{junk ? 'Not spam' : 'Spam'}</button>
+            <button class="popmenu-item" role="menuitem" onclick={() => pick(junk ? 'not_spam' : 'spam')}>
+              {#if junk}<ShieldCheck size={16} strokeWidth={1.6} />{:else}<ShieldAlert size={16} strokeWidth={1.6} />{/if}{junk ? 'Not spam' : 'Spam'}
+            </button>
             <button
               class="popmenu-item"
               role="menuitem"
@@ -278,10 +293,10 @@
                 onMove()
               }}
             >
-              Move to…
+              <FolderInput size={16} strokeWidth={1.6} />Move to…
             </button>
           {/if}
-          <button class="popmenu-item" role="menuitem" onclick={() => pick('unread')}>Mark unread</button>
+          <button class="popmenu-item" role="menuitem" onclick={() => pick('unread')}><Mail size={16} strokeWidth={1.6} />Mark unread<span class="meta">⇧U</span></button>
           {#if sender}
             <button
               class="popmenu-item"
@@ -291,14 +306,16 @@
                 onSortSender(sender.addr)
               }}
             >
-              Sort this sender…
+              <ListFilter size={16} strokeWidth={1.6} />Sort this sender…
             </button>
           {/if}
-          <button class="popmenu-item" role="menuitem" onclick={print}>Print</button>
+          <div class="popmenu-sep"></div>
+          <button class="popmenu-item" role="menuitem" onclick={print}><Printer size={16} strokeWidth={1.6} />Print</button>
           {#if lastId != null}
-            <a class="popmenu-item" role="menuitem" href="/api/v1/messages/{lastId}/raw" download onclick={() => (menu = false)}>Download .eml</a>
+            <a class="popmenu-item" role="menuitem" href="/api/v1/messages/{lastId}/raw" download onclick={() => (menu = false)}><Download size={16} strokeWidth={1.6} />Download .eml</a>
           {/if}
           {#if folderRole === 'trash' || folderRole === 'spam'}
+            <div class="popmenu-sep"></div>
             <button
               role="menuitem"
               class="popmenu-item danger"
@@ -307,7 +324,7 @@
                 onDelete()
               }}
             >
-              Delete forever
+              <Trash2 size={16} strokeWidth={1.6} />Delete forever
             </button>
           {/if}
         </div>
@@ -342,6 +359,7 @@
   >
     {#if view && folderRole === 'screener' && sender}
       <div class="screener" role="group" aria-label="Screener">
+        <span class="callout-icon"><UserCheck size={18} strokeWidth={1.6} /></span>
         <p><strong>{sender.name || sender.addr}</strong>{#if sender.name}{' '}<span class="addr">{sender.addr}</span>{/if} wants to email you.</p>
         <div class="choices">
           <button class="btn primary sm" disabled={screening} onclick={() => screen('inbox')} title="Let in (y)">Let in</button>
@@ -352,8 +370,8 @@
       </div>
     {/if}
     {#if view}
-      <h2>{view.thread.subject || '(no subject)'}</h2>
-      <p class="people">{people}</p>
+      <h2 dir="auto">{view.thread.subject || '(no subject)'}</h2>
+      <p class="people" dir="auto">{people}</p>
       <div class="thread">
         {#each segments as s (s.kind === 'msg' ? s.m.id : `fold${s.ids[0]}`)}
           {#if s.kind === 'fold'}
@@ -399,10 +417,9 @@
     flex: none;
     display: flex;
     align-items: center;
-    gap: 4px;
+    gap: 2px;
     height: 44px;
-    padding: 0 8px;
-    border-bottom: 1px solid var(--divider);
+    padding: 0 10px;
   }
   .grow {
     flex: 1;
@@ -415,10 +432,11 @@
   .icon {
     display: grid;
     place-items: center;
-    width: 32px;
-    height: 32px;
+    width: 30px;
+    height: 30px;
     border-radius: var(--radius);
     color: var(--text-2);
+    transition: background-color 0.08s;
   }
   .icon:hover:not(:disabled) {
     background: var(--hover);
@@ -442,12 +460,16 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 8px 16px;
-    margin: 0 0 16px;
-    padding: 12px 14px;
-    border: 1px solid var(--border);
+    gap: 10px 12px;
+    margin: 0 auto 24px;
+    padding: 14px 16px 14px 14px;
     border-radius: var(--radius);
-    background: var(--hover);
+    background: var(--hover-solid);
+  }
+  .callout-icon {
+    display: grid;
+    flex: none;
+    color: var(--text-2);
   }
   .screener p {
     flex: 1 1 240px;
@@ -465,7 +487,7 @@
     gap: 6px;
   }
   .menu {
-    top: 36px;
+    top: 34px;
     right: 0;
   }
   @media (max-width: 899px) {
@@ -489,27 +511,36 @@
     flex: 1;
     min-height: 0;
     overflow-y: auto;
-    padding: 24px 20px 64px;
+    padding: 20px clamp(16px, 5%, 56px) 96px;
+  }
+  .scroll > :global(*) {
+    max-width: 760px;
+    margin-left: auto;
+    margin-right: auto;
   }
   h2 {
-    margin: 0 12px 4px;
-    font-size: 22px;
-    line-height: 30px;
-    font-weight: 600;
+    margin: 0 auto 6px;
+    padding: 0 12px;
+    font-size: 30px;
+    line-height: 38px;
+    font-weight: 700;
+    letter-spacing: -0.015em;
     overflow-wrap: anywhere;
   }
   .people {
-    margin: 0 12px 16px;
+    margin: 0 auto 20px;
+    padding: 0 12px;
     color: var(--text-2);
   }
-  .thread {
-    max-width: 860px;
+  .thread > :global(* + *) {
+    border-top: 1px solid var(--divider);
   }
   .fold {
     width: 100%;
-    padding: 8px 12px;
+    padding: 10px 16px;
     text-align: left;
-    color: var(--accent);
+    color: var(--text-2);
+    font-weight: 500;
     border-radius: var(--radius);
   }
   .fold:hover {
@@ -520,10 +551,10 @@
     left: 8px;
     bottom: 8px;
     max-width: calc(100% - 16px);
-    padding: 2px 10px;
+    padding: 3px 10px;
     border-radius: var(--radius);
-    background: var(--sidebar);
-    box-shadow: 0 0 0 1px var(--divider);
+    background: var(--float);
+    box-shadow: var(--shadow);
     font-size: 12px;
     color: var(--text);
     overflow: hidden;

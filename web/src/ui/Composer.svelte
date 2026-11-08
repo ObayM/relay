@@ -1,10 +1,17 @@
 <script lang="ts">
   import Bell from '@lucide/svelte/icons/bell'
   import ChevronDown from '@lucide/svelte/icons/chevron-down'
+  import Code from '@lucide/svelte/icons/code'
   import FileIcon from '@lucide/svelte/icons/file'
+  import Heading1 from '@lucide/svelte/icons/heading-1'
+  import Heading2 from '@lucide/svelte/icons/heading-2'
+  import Heading3 from '@lucide/svelte/icons/heading-3'
+  import List from '@lucide/svelte/icons/list'
+  import ListOrdered from '@lucide/svelte/icons/list-ordered'
   import Maximize2 from '@lucide/svelte/icons/maximize-2'
   import Minimize2 from '@lucide/svelte/icons/minimize-2'
   import Paperclip from '@lucide/svelte/icons/paperclip'
+  import Quote from '@lucide/svelte/icons/quote'
   import Trash2 from '@lucide/svelte/icons/trash-2'
   import X from '@lucide/svelte/icons/x'
   import type { ChainedCommands, Editor } from '@tiptap/core'
@@ -35,17 +42,18 @@
   interface Block {
     key: string
     label: string
+    icon: typeof Code
     run: (c: ChainedCommands) => ChainedCommands
   }
 
   const BLOCKS: Block[] = [
-    { key: 'h1', label: 'Heading 1', run: (c) => c.toggleHeading({ level: 1 }) },
-    { key: 'h2', label: 'Heading 2', run: (c) => c.toggleHeading({ level: 2 }) },
-    { key: 'h3', label: 'Heading 3', run: (c) => c.toggleHeading({ level: 3 }) },
-    { key: 'bullet', label: 'Bulleted list', run: (c) => c.toggleBulletList() },
-    { key: 'numbered', label: 'Numbered list', run: (c) => c.toggleOrderedList() },
-    { key: 'quote', label: 'Quote', run: (c) => c.toggleBlockquote() },
-    { key: 'code', label: 'Code block', run: (c) => c.toggleCodeBlock() },
+    { key: 'h1', label: 'Heading 1', icon: Heading1, run: (c) => c.toggleHeading({ level: 1 }) },
+    { key: 'h2', label: 'Heading 2', icon: Heading2, run: (c) => c.toggleHeading({ level: 2 }) },
+    { key: 'h3', label: 'Heading 3', icon: Heading3, run: (c) => c.toggleHeading({ level: 3 }) },
+    { key: 'bullet', label: 'Bulleted list', icon: List, run: (c) => c.toggleBulletList() },
+    { key: 'numbered', label: 'Numbered list', icon: ListOrdered, run: (c) => c.toggleOrderedList() },
+    { key: 'quote', label: 'Quote', icon: Quote, run: (c) => c.toggleBlockquote() },
+    { key: 'code', label: 'Code block', icon: Code, run: (c) => c.toggleCodeBlock() },
   ]
 
   const TITLES = { new: 'New message', reply: 'Reply', reply_all: 'Reply all', forward: 'Forward' }
@@ -437,9 +445,9 @@
       </div>
       {#if showCc}<Recipients bind:this={ccRef} label="Cc" bind:value={cc} {contacts} onChange={touch} />{/if}
       {#if showBcc}<Recipients bind:this={bccRef} label="Bcc" bind:value={bcc} {contacts} onChange={touch} />{/if}
-      <div class="row">
-        <label class="label" for="subject-{id}">Subject</label>
-        <input id="subject-{id}" class="subject" bind:value={subject} oninput={touch} autocomplete="off" />
+      <div class="row subj-row">
+        <label class="label sr" for="subject-{id}">Subject</label>
+        <input id="subject-{id}" class="subject" bind:value={subject} oninput={touch} autocomplete="off" placeholder="Subject" />
       </div>
     </div>
 
@@ -547,9 +555,10 @@
 
     {#if slash && items.length}
       <ul class="slash" role="listbox" style="left: {slash.x}px; top: {slash.y}px">
+        <li class="slash-head" role="presentation">Basic blocks</li>
         {#each items as b, i (b.key)}
           <li role="option" aria-selected={i === slashIdx}>
-            <button class:on={i === slashIdx} onmousedown={(e) => { e.preventDefault(); runBlock(b) }}>{b.label}</button>
+            <button class:on={i === slashIdx} onmousedown={(e) => { e.preventDefault(); runBlock(b) }}><span class="tile"><b.icon size={16} strokeWidth={1.6} /></span>{b.label}</button>
           </li>
         {/each}
       </ul>
@@ -601,13 +610,13 @@
     display: flex;
     flex-direction: column;
     min-width: 0;
-    background: var(--bg);
+    background: var(--float);
   }
   .composer.modal {
     width: min(760px, calc(100% - 32px));
     height: min(calc(100% - 48px), 760px);
     overflow: hidden;
-    border-radius: var(--radius-lg);
+    border-radius: var(--radius-xl);
     box-shadow: var(--shadow);
   }
   .composer.modal.full {
@@ -618,10 +627,10 @@
     border-radius: 0;
   }
   .composer.inline {
-    max-width: 860px;
-    margin: 24px 12px 0;
+    max-width: 736px;
+    margin: 24px auto 0;
     border-radius: var(--radius-lg);
-    box-shadow: 0 0 0 1px var(--divider);
+    box-shadow: 0 0 0 1px var(--border), 0 4px 16px rgb(15 15 15 / 0.06);
   }
   .composer.over {
     outline: 2px dashed var(--accent);
@@ -632,13 +641,13 @@
     display: flex;
     align-items: center;
     gap: 4px;
-    height: 40px;
-    padding: 0 8px 0 16px;
-    border-bottom: 1px solid var(--divider);
+    height: 44px;
+    padding: 0 8px 0 20px;
   }
   .title {
     flex: 1;
-    font-weight: 600;
+    color: var(--text-2);
+    font-weight: 500;
   }
   .icon {
     display: grid;
@@ -654,14 +663,34 @@
   }
   .fields {
     flex: none;
-    padding: 0 16px;
+    padding: 0 20px;
   }
   .row {
     display: flex;
     align-items: center;
     gap: 8px;
-    min-height: 32px;
+    min-height: 34px;
     border-bottom: 1px solid var(--divider);
+  }
+  .subj-row {
+    min-height: 52px;
+    border-bottom: 0;
+  }
+  .subj-row .subject {
+    height: 40px;
+    font-size: 20px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+  .subject::placeholder {
+    color: color-mix(in srgb, var(--text) 25%, transparent);
+  }
+  .sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
   .label {
     flex: none;
@@ -680,7 +709,7 @@
     font: inherit;
   }
   .row select option {
-    background: var(--bg);
+    background: var(--float);
   }
   .tow {
     position: relative;
@@ -691,7 +720,7 @@
     right: 0;
     display: flex;
     gap: 8px;
-    background: var(--bg);
+    background: var(--float);
     color: var(--text-3);
   }
   .links button:hover {
@@ -701,7 +730,7 @@
     flex: 1;
     min-height: 0;
     overflow-y: auto;
-    padding: 12px 16px;
+    padding: 4px 20px 16px;
   }
   .composer.inline .body {
     overflow: visible;
@@ -714,9 +743,21 @@
     min-height: 120px;
     outline: none;
     overflow-wrap: anywhere;
+    font-size: 15px;
+    line-height: 25px;
   }
   .editor :global(.pm > :first-child) {
     margin-top: 0;
+  }
+  .editor :global(.pm > p:first-child:has(> br.ProseMirror-trailingBreak:only-child)) {
+    position: relative;
+  }
+  .editor :global(.pm > p:first-child:has(> br.ProseMirror-trailingBreak:only-child))::before {
+    content: 'Write your message, or type ‘/’ for formatting';
+    position: absolute;
+    left: 0;
+    color: var(--text-3);
+    pointer-events: none;
   }
   .editor :global(.pm p) {
     margin: 0 0 8px;
@@ -891,7 +932,7 @@
     display: flex;
     align-items: center;
     gap: 4px;
-    padding: 8px 12px;
+    padding: 10px 14px;
   }
   .saved {
     flex: 1;
@@ -911,6 +952,8 @@
     background: var(--primary);
     color: var(--on-primary);
     font-weight: 500;
+    box-shadow: inset 0 0 0 1px rgb(15 15 15 / 0.1);
+    transition: background-color 0.1s;
   }
   .send {
     padding: 0 16px;
@@ -925,7 +968,7 @@
   }
   .send:hover,
   .later:hover {
-    opacity: 0.88;
+    background: color-mix(in srgb, var(--primary) 88%, #000);
   }
   .menu {
     left: 0;
@@ -942,7 +985,7 @@
     height: 28px;
     margin: 0 2px;
     padding: 0 10px;
-    border-radius: 999px;
+    border-radius: var(--radius);
     background: var(--pill-bg);
     color: var(--pill-ink);
     font-size: 13px;
@@ -971,20 +1014,38 @@
   .slash {
     position: fixed;
     z-index: 80;
-    min-width: 180px;
+    min-width: 220px;
     margin: 0;
-    padding: 4px;
+    padding: 6px 4px;
     list-style: none;
     border-radius: var(--radius-lg);
-    background: var(--bg);
+    background: var(--float);
     box-shadow: var(--shadow);
   }
+  .slash-head {
+    padding: 2px 8px 6px;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--text-2);
+  }
   .slash button {
-    display: block;
+    display: flex;
+    align-items: center;
+    gap: 10px;
     width: 100%;
-    padding: 6px 10px;
+    padding: 4px 8px 4px 4px;
     border-radius: var(--radius);
     text-align: left;
+  }
+  .tile {
+    display: grid;
+    place-items: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 5px;
+    box-shadow: inset 0 0 0 1px var(--border);
+    background: var(--bg);
+    color: var(--text-2);
   }
   .slash button.on {
     background: var(--hover);

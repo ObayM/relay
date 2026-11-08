@@ -276,6 +276,7 @@
     open: () => cur?.openCursor(),
     back: () => {
       if (drawer) drawer = false
+      else if (reader?.closeMenu()) return
       else if (open) closeThread()
       else if (searching) clearSearch()
       else return false
@@ -395,6 +396,10 @@
         {status}
         onSelect={selectFolder}
         onCompose={() => void openNew()}
+        onSearch={() => {
+          drawer = false
+          bar?.focus()
+        }}
         scheduled={outboxCounts()}
         scheduledActive={scheduledView}
         onScheduled={goScheduled}
@@ -420,6 +425,7 @@
           <button class="bar-btn" onclick={() => cur?.act('unread')} aria-label="Mark unread" title="Mark unread (Shift+U)"><Mail size={18} strokeWidth={1.5} /></button>
         {:else}
           <h1>{title}</h1>
+          {#if !scheduledView && !searching && folder && folder.unread > 0 && folder.role !== 'snoozed'}<span class="sub">{folder.unread} unread</span>{/if}
         {/if}
       </header>
       <SearchBar bind:this={bar} {folders} compact={narrow} onOpen={openThread} onDown={() => found?.move(1)} />
@@ -658,14 +664,25 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    height: 44px;
-    padding: 0 12px;
+    height: 56px;
+    padding: 8px 16px 0 20px;
   }
   .top h1 {
     margin: 0;
-    font-size: 20px;
-    line-height: 28px;
-    font-weight: 600;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 22px;
+    line-height: 30px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+  }
+  .top .sub {
+    flex: none;
+    margin-top: 3px;
+    color: var(--text-3);
+    font-size: 14px;
   }
   .menu,
   .bar-btn {
@@ -699,7 +716,12 @@
     height: 44px;
   }
   .narrow .top {
-    height: 52px;
+    height: 56px;
+    padding: 4px 8px 0 16px;
+  }
+  .narrow .top h1 {
+    font-size: 26px;
+    line-height: 34px;
   }
   .resizer {
     position: absolute;

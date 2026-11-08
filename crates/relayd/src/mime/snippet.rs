@@ -33,6 +33,15 @@ fn is_boilerplate(line: &str) -> bool {
     BROWSER_BOILERPLATE.iter().any(|b| lower.contains(b))
 }
 
+// html2text's plain renderer marks headings and list items like Markdown; those marks read as noise in a one-line preview.
+fn strip_marks(line: &str) -> &str {
+    let hashes = line.len() - line.trim_start_matches('#').len();
+    if (1..=6).contains(&hashes) && line[hashes..].starts_with(' ') {
+        return line[hashes..].trim_start();
+    }
+    line.strip_prefix("* ").unwrap_or(line)
+}
+
 pub fn snippet(text: &str) -> String {
     let lines: Vec<&str> = text.lines().map(str::trim).collect();
     let mut kept = String::new();
@@ -55,7 +64,7 @@ pub fn snippet(text: &str) -> String {
         if !kept.is_empty() {
             kept.push(' ');
         }
-        kept.push_str(line);
+        kept.push_str(strip_marks(line));
     }
 
     let collapsed = kept.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -82,6 +91,8 @@ mod tests {
     #[test]
     fn short_text_is_unchanged() {
         assert_eq!(snippet("Hello there"), "Hello there");
+        assert_eq!(snippet("## What shipped\n\n* Side panel\n* Keyboard snooze"), "What shipped Side panel Keyboard snooze");
+        assert_eq!(snippet("#hashtag and C# stay"), "#hashtag and C# stay");
         assert_eq!(snippet(""), "");
         assert_eq!(snippet("  \n\n  "), "");
     }

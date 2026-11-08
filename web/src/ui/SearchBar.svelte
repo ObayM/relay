@@ -212,7 +212,7 @@
 <style>
   .search {
     flex: none;
-    padding: 0 12px 6px;
+    padding: 2px 16px 8px;
   }
   .wrap {
     position: relative;
@@ -222,15 +222,16 @@
     align-items: center;
     gap: 8px;
     height: 32px;
-    padding: 0 8px;
-    border: 1px solid var(--divider);
+    padding: 0 10px;
     border-radius: var(--radius);
-    background: var(--sidebar);
+    background: var(--field);
+    box-shadow: inset 0 0 0 1px var(--border);
     color: var(--text-3);
+    transition: box-shadow 0.1s, background-color 0.1s;
   }
   .box.on {
-    border-color: var(--accent);
     background: var(--bg);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 57%, transparent), 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent);
   }
   input {
     flex: 1;
@@ -264,18 +265,18 @@
     right: 0;
     z-index: 15;
     margin: 0;
-    padding: 4px;
+    padding: 6px 4px;
     max-height: 320px;
     overflow-y: auto;
     list-style: none;
     border-radius: var(--radius-lg);
-    background: var(--bg);
+    background: var(--float);
     box-shadow: var(--shadow);
   }
   .head {
-    padding: 4px 8px;
+    padding: 4px 8px 6px;
     font-size: 12px;
-    font-weight: 600;
+    font-weight: 500;
     color: var(--text-2);
   }
   .pop button {
@@ -314,9 +315,9 @@
     gap: 2px;
     max-width: 100%;
     height: 22px;
-    padding: 0 2px 0 8px;
-    border-radius: 11px;
-    background: var(--hover);
+    padding: 0 2px 0 7px;
+    border-radius: 4px;
+    background: var(--pill-bg);
     font-size: 12px;
     color: var(--text);
   }

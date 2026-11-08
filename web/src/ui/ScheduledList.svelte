@@ -74,7 +74,7 @@
     <span class="avatar" style="--h: {avatarHue(f.addr.toLowerCase())}">{initials(f.name, f.addr)}</span>
     <div class="main">
       <div class="who">{who(i)}</div>
-      <div class="subj">{i.draft.subject || '(no subject)'}</div>
+      <div class="subj" dir="auto">{i.draft.subject || '(no subject)'}</div>
       {#if i.status === 'failed' && i.last_error}<div class="err">{i.last_error}</div>{/if}
     </div>
     <div class="side">
@@ -148,10 +148,10 @@
   }
   .group {
     margin: 0;
-    padding: 18px 16px 6px;
+    padding: 18px 20px 8px;
     font-size: 12px;
     font-weight: 500;
-    color: var(--text-3);
+    color: var(--text-2);
   }
   .n {
     margin-left: 4px;
@@ -163,8 +163,12 @@
     gap: 12px;
     align-items: center;
     min-height: 60px;
-    padding: 10px 16px;
-    border-bottom: 1px solid var(--divider);
+    margin: 0 8px;
+    padding: 10px 12px;
+    border-radius: var(--radius);
+  }
+  .row:hover {
+    background: var(--hover);
   }
   .row.done .avatar {
     opacity: 0.7;

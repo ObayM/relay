@@ -116,8 +116,8 @@
 {#if !expanded}
   <button class="line" onclick={onToggle}>
     <span class="avatar sm" style="--h: {hue}">{ini}</span>
-    <span class="who">{fullName(m.from)}</span>
-    <span class="snip">{m.snippet ?? ''}</span>
+    <span class="who" dir="auto">{fullName(m.from)}</span>
+    <span class="snip" dir="auto">{m.snippet ?? ''}</span>
     <span class="when">{m.date ? formatListDate(m.date, Date.now()) : ''}</span>
   </button>
 {:else}
@@ -131,7 +131,7 @@
     <button class="head" class:wide={canUnsub} onclick={onToggle}>
       <span class="avatar" style="--h: {hue}">{ini}</span>
       <span class="meta">
-        <span class="l1"><span class="who">{fullName(m.from)}</span>{#if m.from?.name}<span class="addr">{addr}</span>{/if}</span>
+        <span class="l1"><span class="who" dir="auto">{fullName(m.from)}</span>{#if m.from?.name}<span class="addr">{addr}</span>{/if}</span>
         <span class="l2">{#if recipients}<span class="to">to {recipients}</span>{/if}{#if m.date}<span class="when full">{formatFullDate(m.date)}</span><span class="when short">{formatListDate(m.date, Date.now())}</span>{/if}</span>
       </span>
     </button>
@@ -220,6 +220,10 @@
   .line:hover {
     background: var(--hover);
   }
+  .line {
+    padding-top: 10px;
+    padding-bottom: 10px;
+  }
   .line .who {
     flex: none;
     max-width: 180px;
@@ -242,7 +246,7 @@
   }
   .msg {
     position: relative;
-    padding: 4px 12px 16px;
+    padding: 8px 12px 20px;
   }
   .actions {
     position: absolute;
@@ -271,11 +275,11 @@
   }
   .actions .unsub {
     width: auto;
-    height: 24px;
-    margin: 2px 8px 0 0;
+    height: 26px;
+    margin: 1px 8px 0 0;
     padding: 0 10px;
-    border-radius: 999px;
-    box-shadow: 0 0 0 1px var(--border);
+    border-radius: var(--radius);
+    box-shadow: inset 0 0 0 1px var(--control);
     font-size: 12px;
     font-weight: 500;
   }
@@ -298,8 +302,8 @@
       height: 32px;
       margin: 0 0 10px;
       padding: 0 12px;
-      border-radius: 999px;
-      box-shadow: 0 0 0 1px var(--border);
+      border-radius: var(--radius);
+      box-shadow: inset 0 0 0 1px var(--control);
       color: var(--text-2);
       font-size: 13px;
       font-weight: 500;
@@ -386,9 +390,9 @@
     align-items: center;
     gap: 4px 12px;
     margin: 4px 0 12px;
-    padding: 8px 12px;
+    padding: 10px 14px;
     border-radius: var(--radius);
-    background: var(--hover);
+    background: var(--hover-solid);
     color: var(--text-2);
     font-size: 13px;
   }
@@ -405,7 +409,7 @@
     margin: 4px 0 12px;
     padding: 8px 14px;
     border-radius: var(--radius);
-    box-shadow: 0 0 0 1px var(--divider);
+    box-shadow: inset 0 0 0 1px var(--border);
     color: var(--text-2);
   }
   .code:hover {
@@ -431,14 +435,18 @@
     align-items: center;
     gap: 8px;
     max-width: 280px;
-    padding: 6px 10px;
+    padding: 7px 12px 7px 10px;
     border-radius: var(--radius);
-    box-shadow: 0 0 0 1px var(--divider);
+    box-shadow: inset 0 0 0 1px var(--border);
     color: var(--text);
     text-decoration: none;
   }
   .chip:hover {
     background: var(--hover);
+  }
+  .chip > :global(svg) {
+    flex: none;
+    color: var(--text-2);
   }
   .fname {
     min-width: 0;

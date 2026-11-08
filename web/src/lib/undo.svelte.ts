@@ -78,6 +78,13 @@ export async function perform(req: ActRequest, label: string, silent = false): P
 }
 
 export async function undo() {
+  // Undo send (and other one-off undos) live on the toast itself; Z should reach them too.
+  const a = toast.current?.action
+  if (a?.label === 'Undo') {
+    dismissToast()
+    a.run()
+    return
+  }
   const l = last
   // A hovered toast can outlive UNDO_MS; its Undo button stays good while it's on screen.
   if (!l || (Date.now() - l.at > UNDO_MS && !toast.current?.undo)) return

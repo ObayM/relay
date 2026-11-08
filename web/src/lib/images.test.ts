@@ -58,7 +58,7 @@ describe('buildSrcdoc', () => {
   it('wraps the body in a light document with no script', () => {
     const doc = buildSrcdoc('<p>hi</p>')
     expect(doc.startsWith('<!doctype html>')).toBe(true)
-    expect(doc).toContain('<body><p>hi</p></body>')
+    expect(doc).toContain('<body dir="auto"><p>hi</p></body>')
     expect(doc).not.toContain('<script')
   })
 })

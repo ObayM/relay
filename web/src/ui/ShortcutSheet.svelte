@@ -58,15 +58,15 @@
     padding: 20px 24px;
   }
   h2 {
-    margin: 0 0 16px;
-    font-size: 15px;
+    margin: 0 0 18px;
+    font-size: 16px;
     font-weight: 600;
   }
   h3 {
     margin: 0 0 6px;
     font-size: 12px;
     font-weight: 500;
-    color: var(--text-3);
+    color: var(--text-2);
   }
   .cols {
     columns: 2 300px;

@@ -17,7 +17,7 @@ export interface Item {
 
 /** What the app knows when the palette opens: decides which actions and settings are offered. */
 export interface Ctx {
-  folders: { id: number; name: string; path: string }[]
+  folders: { id: number; name: string; path: string; role?: string | null }[]
   narrow: boolean
   hasTarget: boolean
   hasThread: boolean

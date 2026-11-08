@@ -14,7 +14,12 @@
   function loaded() {
     const doc = frame.contentDocument
     if (!doc) return
-    const fit = () => (frame.style.height = `${doc.body.offsetHeight}px`)
+    const fit = () => {
+      frame.style.height = `${doc.body.offsetHeight}px`
+      // A wide email gets a horizontal scrollbar, which would otherwise cover the last line.
+      const bar = (frame.contentWindow?.innerHeight ?? 0) - doc.documentElement.clientHeight
+      if (bar > 0) frame.style.height = `${doc.body.offsetHeight + bar}px`
+    }
     fit()
     observer?.disconnect()
     observer = new ResizeObserver(fit)

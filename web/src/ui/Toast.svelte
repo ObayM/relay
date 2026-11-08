@@ -50,7 +50,7 @@
             run()
           }}
         >
-          {a.label}
+          {a.label}{#if a.label === 'Undo'}<kbd>Z</kbd>{/if}
         </button>
       {/if}
       <button class="x" aria-label="Dismiss" onclick={dismissToast}><X size={14} strokeWidth={2} /></button>

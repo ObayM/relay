@@ -31,13 +31,15 @@
 <style>
   .plain {
     font-size: 15px;
-    line-height: 24px;
+    line-height: 25px;
     overflow-wrap: anywhere;
     color: var(--text);
   }
   .t,
   .quoted {
     white-space: pre-wrap;
+    unicode-bidi: plaintext;
+    text-align: start;
   }
   a {
     color: var(--accent);
@@ -63,8 +65,8 @@
   }
   .quoted {
     margin-top: 8px;
-    padding-left: 12px;
-    border-left: 2px solid var(--divider);
+    padding-left: 14px;
+    border-left: 3px solid var(--control);
     color: var(--text-2);
   }
 </style>

@@ -2,6 +2,7 @@
   import ChevronDown from '@lucide/svelte/icons/chevron-down'
   import ChevronRight from '@lucide/svelte/icons/chevron-right'
   import CalendarClock from '@lucide/svelte/icons/calendar-clock'
+  import Search from '@lucide/svelte/icons/search'
   import SquarePen from '@lucide/svelte/icons/square-pen'
   import type { FolderRow, SyncStatus } from '../lib/types'
   import { folderIcon, folderName, ROLE_ORDER } from './folderIcon'
@@ -12,6 +13,7 @@
     status,
     onSelect,
     onCompose,
+    onSearch,
     scheduled,
     scheduledActive,
     onScheduled,
@@ -22,6 +24,7 @@
     status: SyncStatus
     onSelect: (id: number) => void
     onCompose: () => void
+    onSearch: () => void
     scheduled: { count: number; failed: boolean }
     scheduledActive: boolean
     onScheduled: () => void
@@ -45,27 +48,32 @@
 </script>
 
 <nav class="side" aria-label="Folders">
-  <div class="brand">
-    <svg class="mark" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
-      <path d="M2.5 5.5h8.2l4.3 6.5-4.3 6.5H2.5L6.8 12z" opacity="0.4" />
-      <path d="M8.5 5.5h8.2l4.8 6.5-4.8 6.5H8.5l4.3-6.5z" />
-    </svg>
-    <div class="who">
-      <span class="name-b">Relay</span>
-      {#if me}<span class="acct" title={me}>{me}</span>{/if}
+  <div class="top">
+    <div class="ws" title={me}>
+      <svg class="mark" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+        <rect width="24" height="24" rx="5" />
+        <path d="M5 7h5.6l3 5-3 5H5l3-5z" opacity="0.55" />
+        <path d="M9.4 7H15l3.6 5-3.6 5H9.4l3-5z" />
+      </svg>
+      <span class="ws-name">Relay</span>
     </div>
+    <button class="icon" onclick={onCompose} aria-label="Compose" title="Compose (c)"><SquarePen size={18} strokeWidth={1.6} /></button>
   </div>
-  <button class="compose" onclick={onCompose} title="Compose (c)">
-    <SquarePen size={16} strokeWidth={1.75} />
-    <span>Compose</span>
-    <kbd>C</kbd>
-  </button>
+  <ul class="tools">
+    <li>
+      <button class="item" onclick={onSearch}>
+        <Search size={18} strokeWidth={1.6} />
+        <span class="name">Search</span>
+        <kbd>/</kbd>
+      </button>
+    </li>
+  </ul>
   <ul>
     {#each main as f (f.id)}
       {@const Icon = folderIcon(f.role)}
       <li>
-        <button class="item" class:active={f.id === active} onclick={() => onSelect(f.id)}>
-          <Icon size={16} strokeWidth={1.75} />
+        <button class="item" class:active={f.id === active} aria-current={f.id === active ? 'page' : undefined} onclick={() => onSelect(f.id)}>
+          <Icon size={18} strokeWidth={1.6} />
           <span class="name">{folderName(f)}</span>
           {#if f.role === 'snoozed'}
             {#if f.total > 0}<span class="count">{f.total}</span>{/if}
@@ -74,8 +82,8 @@
       </li>
       {#if f.role === scheduledAfter}
         <li>
-          <button class="item" class:active={scheduledActive} onclick={onScheduled}>
-            <CalendarClock size={16} strokeWidth={1.75} />
+          <button class="item" class:active={scheduledActive} aria-current={scheduledActive ? 'page' : undefined} onclick={onScheduled}>
+            <CalendarClock size={18} strokeWidth={1.6} />
             <span class="name">Scheduled</span>
             {#if scheduled.count > 0}<span class="count" class:bad={scheduled.failed}>{scheduled.count}</span>{/if}
           </button>
@@ -85,8 +93,8 @@
   </ul>
   {#if other.length}
     <button class="group" onclick={() => (open = !open)} aria-expanded={open}>
-      Folders
-      {#if open}<ChevronDown size={14} strokeWidth={1.75} />{:else}<ChevronRight size={14} strokeWidth={1.75} />{/if}
+      <span>Folders</span>
+      <span class="chev">{#if open}<ChevronDown size={14} strokeWidth={1.75} />{:else}<ChevronRight size={14} strokeWidth={1.75} />{/if}</span>
     </button>
     {#if open}
       <ul>
@@ -96,10 +104,11 @@
             <button
               class="item"
               class:active={f.id === active}
-              style="padding-left: {12 * f.path.split('/').length}px"
+              aria-current={f.id === active ? 'page' : undefined}
+              style="padding-left: {8 + 14 * (f.path.split('/').length - 1)}px"
               onclick={() => onSelect(f.id)}
             >
-              <Icon size={16} strokeWidth={1.75} />
+              <Icon size={18} strokeWidth={1.6} />
               <span class="name">{f.name}</span>
               {#if f.unread > 0}<span class="count">{f.unread}</span>{/if}
             </button>
@@ -110,7 +119,7 @@
   {/if}
   <div class="status" title={status.persistent === false ? 'Offline storage unavailable, data is kept in memory only' : ''}>
     <span class="led {status.state}"></span>
-    {label}{status.persistent === false ? ' · not saved' : ''}
+    <span class="acct">{status.state === 'online' && me ? me : label}{status.persistent === false ? ' · not saved' : ''}</span>
   </div>
 </nav>
 
@@ -120,84 +129,83 @@
     height: 100%;
     display: flex;
     flex-direction: column;
+    gap: 1px;
     background: var(--sidebar);
     border-right: 1px solid var(--divider);
-    padding: 8px;
+    padding: 6px 8px 8px;
     overflow-y: auto;
   }
-  .brand {
+  .top {
     display: flex;
     align-items: center;
-    gap: 10px;
-    padding: 8px 8px 14px;
+    gap: 4px;
+    height: 40px;
+    margin-bottom: 2px;
   }
-  .mark {
-    flex: none;
-    fill: var(--accent);
-  }
-  .who {
+  .ws {
+    flex: 1;
     min-width: 0;
-    display: flex;
-    flex-direction: column;
-    line-height: 17px;
-  }
-  .name-b {
-    font-weight: 600;
-    font-size: 15px;
-  }
-  .acct {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-size: 12px;
-    color: var(--text-2);
-  }
-  .compose {
     display: flex;
     align-items: center;
     gap: 8px;
-    height: 36px;
-    margin-bottom: 12px;
-    padding: 0 8px 0 12px;
+    height: 32px;
+    padding: 0 6px;
+  }
+  .mark {
+    flex: none;
+    fill: var(--text);
+  }
+  .mark path {
+    fill: var(--sidebar);
+  }
+  .ws-name {
+    font-weight: 600;
+    font-size: 14px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .icon {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 28px;
+    height: 28px;
     border-radius: var(--radius);
-    background: var(--primary);
-    color: var(--on-primary);
-    font-weight: 500;
-    box-shadow: 0 1px 2px rgb(0 0 0 / 0.12);
-    transition: background-color 0.12s;
+    color: var(--text-2);
   }
-  .compose span {
-    flex: 1;
-    text-align: left;
-  }
-  .compose:hover {
-    background: color-mix(in srgb, var(--primary) 86%, var(--bg));
-  }
-  .compose kbd {
-    border-color: color-mix(in srgb, var(--on-primary) 25%, transparent);
-    background: none;
-    color: color-mix(in srgb, var(--on-primary) 70%, transparent);
+  .icon:hover {
+    background: var(--hover);
+    color: var(--text);
   }
   ul {
     list-style: none;
     margin: 0;
     padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+  .tools {
+    margin-bottom: 10px;
   }
   .item,
   .group {
     width: 100%;
     display: flex;
     align-items: center;
-    gap: 10px;
-    height: 32px;
-    padding: 0 10px 0 12px;
+    gap: 8px;
+    height: 30px;
+    padding: 0 8px;
     border-radius: var(--radius);
     text-align: left;
-    color: var(--text);
+    color: var(--text-2);
+    font-weight: 500;
+    transition: background-color 0.08s;
   }
   .item :global(svg) {
     flex: none;
-    color: var(--text-2);
+    color: var(--text-3);
   }
   .item:hover,
   .group:hover {
@@ -205,10 +213,17 @@
   }
   .item.active {
     background: var(--selected);
-    font-weight: 500;
+    color: var(--text);
   }
   .item.active :global(svg) {
     color: var(--text);
+  }
+  .item kbd {
+    opacity: 0;
+    transition: opacity 0.1s;
+  }
+  .item:hover kbd {
+    opacity: 1;
   }
   .name {
     flex: 1;
@@ -219,7 +234,8 @@
   }
   .count {
     font-size: 12px;
-    color: var(--text-2);
+    font-weight: 400;
+    color: var(--text-3);
   }
   .count.strong {
     color: var(--text);
@@ -230,25 +246,40 @@
     font-weight: 600;
   }
   .group {
-    gap: 4px;
-    margin-top: 16px;
-    height: 28px;
+    gap: 2px;
+    margin-top: 14px;
+    height: 26px;
     color: var(--text-3);
     font-size: 12px;
-    font-weight: 500;
+  }
+  .chev {
+    display: grid;
+    opacity: 0;
+    transition: opacity 0.1s;
+  }
+  .group:hover .chev,
+  .group:focus-visible .chev {
+    opacity: 1;
   }
   .status {
     margin-top: auto;
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 12px;
+    padding: 10px 8px 4px;
     font-size: 12px;
-    color: var(--text-2);
+    color: var(--text-3);
+  }
+  .acct {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .led {
-    width: 7px;
-    height: 7px;
+    flex: none;
+    width: 6px;
+    height: 6px;
     border-radius: 50%;
     background: var(--text-3);
   }
@@ -265,6 +296,12 @@
   @keyframes pulse {
     50% {
       opacity: 0.35;
+    }
+  }
+  @media (max-width: 899px) {
+    .item,
+    .group {
+      height: 40px;
     }
   }
 </style>

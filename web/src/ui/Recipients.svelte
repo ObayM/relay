@@ -207,9 +207,9 @@
     align-items: center;
     gap: 4px;
     max-width: 100%;
-    padding: 0 4px 0 8px;
-    border-radius: 12px;
-    background: var(--hover);
+    padding: 0 3px 0 7px;
+    border-radius: 4px;
+    background: var(--pill-bg);
     line-height: 22px;
   }
   .who {
@@ -248,10 +248,10 @@
     min-width: 260px;
     max-width: 100%;
     margin: 2px 0 0;
-    padding: 4px;
+    padding: 6px 4px;
     list-style: none;
     border-radius: var(--radius-lg);
-    background: var(--bg);
+    background: var(--float);
     box-shadow: var(--shadow);
   }
   .menu button {

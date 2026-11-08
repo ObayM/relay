@@ -1,6 +1,34 @@
 <script lang="ts">
   import { onMount } from 'svelte'
+  import AlarmClock from '@lucide/svelte/icons/alarm-clock'
+  import AppWindow from '@lucide/svelte/icons/app-window'
+  import Archive from '@lucide/svelte/icons/archive'
+  import AtSign from '@lucide/svelte/icons/at-sign'
+  import Bell from '@lucide/svelte/icons/bell'
+  import CircleDot from '@lucide/svelte/icons/circle-dot'
+  import FolderInput from '@lucide/svelte/icons/folder-input'
+  import Forward from '@lucide/svelte/icons/forward'
+  import KeyRound from '@lucide/svelte/icons/key-round'
+  import Keyboard from '@lucide/svelte/icons/keyboard'
+  import ListChecks from '@lucide/svelte/icons/list-checks'
+  import ListFilter from '@lucide/svelte/icons/list-filter'
+  import Mail from '@lucide/svelte/icons/mail'
+  import MailOpen from '@lucide/svelte/icons/mail-open'
+  import Maximize2 from '@lucide/svelte/icons/maximize-2'
+  import PanelLeft from '@lucide/svelte/icons/panel-left'
+  import PanelRight from '@lucide/svelte/icons/panel-right'
+  import RefreshCw from '@lucide/svelte/icons/refresh-cw'
+  import Reply from '@lucide/svelte/icons/reply'
+  import ReplyAll from '@lucide/svelte/icons/reply-all'
   import Search from '@lucide/svelte/icons/search'
+  import ShieldAlert from '@lucide/svelte/icons/shield-alert'
+  import SquarePen from '@lucide/svelte/icons/square-pen'
+  import Star from '@lucide/svelte/icons/star'
+  import SunMoon from '@lucide/svelte/icons/sun-moon'
+  import Trash from '@lucide/svelte/icons/trash'
+  import Undo2 from '@lucide/svelte/icons/undo-2'
+  import Webhook from '@lucide/svelte/icons/webhook'
+  import { folderIcon } from './folderIcon'
   import { buildBlocks, parseRecents, pushRecentId, type Ctx, type Item } from '../lib/palette'
   import { getPref, setPref, type ReaderMode } from '../lib/prefs'
   import { SHORTCUTS, hint, type ShortcutId } from '../lib/shortcuts'
@@ -95,6 +123,45 @@
     }
     return out
   })
+
+  const ACT_ICONS: Record<string, typeof Search> = {
+    search: Search,
+    archive: Archive,
+    trash: Trash,
+    spam: ShieldAlert,
+    star: Star,
+    read: MailOpen,
+    unread: Mail,
+    move: FolderInput,
+    reply: Reply,
+    reply_all: ReplyAll,
+    forward: Forward,
+    undo: Undo2,
+    snooze: AlarmClock,
+    select_all: ListChecks,
+    compose: SquarePen,
+    refresh: RefreshCw,
+    help: Keyboard,
+  }
+  const SET_ICONS: Record<string, typeof Search> = {
+    theme: SunMoon,
+    push: Bell,
+    identities: AtSign,
+    rules: ListFilter,
+    tokens: KeyRound,
+    hooks: Webhook,
+    sidebar: PanelLeft,
+  }
+  const MODE_ICONS: Record<string, typeof Search> = { side: PanelRight, center: AppWindow, full: Maximize2 }
+
+  function iconFor(id: string): typeof Search {
+    const [kind, a, b] = id.split(':')
+    if (kind === 'act') return ACT_ICONS[a] ?? CircleDot
+    if (kind === 'go') return folderIcon(ctx.folders.find((f) => f.id === Number(a))?.role)
+    if (kind === 'msg') return Mail
+    if (a === 'mode') return MODE_ICONS[b] ?? PanelRight
+    return SET_ICONS[a] ?? CircleDot
+  }
 
   const blocks = $derived(buildBlocks(items, query, recents))
   const flat = $derived(blocks.flatMap((b) => b.items))
@@ -194,8 +261,10 @@
         <li class="pick-head" role="presentation">{b.title}</li>
         {#each b.items as it (it.id)}
           {@const i = flat.indexOf(it)}
+          {@const Icon = iconFor(it.id)}
           <li role="option" aria-selected={i === at} data-on={i === at}>
             <button class="pick-item" class:on={i === at} onmousemove={() => (at = i)} onclick={() => run(it)}>
+              <Icon size={18} strokeWidth={1.6} />
               <span class="title">{it.title}</span>
               {#if it.detail}<span class="detail">{it.detail}</span>{/if}
               {#if it.hint}<span class="keys">{#each it.hint.split(' ') as cap, j (j)}<kbd>{cap}</kbd>{/each}</span>{/if}

@@ -27,11 +27,11 @@
   let selected = $state.raw(new Set<number>())
   let anchor = -1
   let prefetchTimer: ReturnType<typeof setTimeout> | undefined
-  const FAB_ROOM = 88
+  const FAB_ROOM = 16
   const now = Date.now()
 
   const rows = $derived(search.rows)
-  const rowH = $derived(compact ? 64 : 36)
+  const rowH = $derived(compact ? 68 : 40)
   const total = $derived(rows.length)
   const showEmpty = $derived(search.settled && !search.loading && total === 0)
 

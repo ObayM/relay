@@ -171,18 +171,18 @@
       {#if compact}
         <div class="two">
           <div class="l1">
-            <span class="from">{senderSummary(row.participants, row.count, me)}</span>
+            <span class="from" dir="auto">{senderSummary(row.participants, row.count, me)}</span>
             <span class="date" class:wake={waking}>{when}</span>
           </div>
           <div class="l2">
-            <span class="text">{#if badge}<span class="badge">{badge}</span>{/if}<span class="subj">{row.subject || '(no subject)'}</span><span class="snip">{' · '}{@render snippet(row.snippet)}</span></span>
+            <span class="text">{#if badge}<span class="badge">{badge}</span>{/if}<span class="subj" dir="auto">{row.subject || '(no subject)'}</span><span class="snip" dir="auto">{' · '}{@render snippet(row.snippet)}</span></span>
             {#if row.attach}<Paperclip size={14} strokeWidth={1.5} />{/if}
             {#if row.starred}<Star size={14} strokeWidth={1.5} class="star" />{/if}
           </div>
         </div>
       {:else}
-        <span class="from">{senderSummary(row.participants, row.count, me)}</span>
-        <span class="text">{#if badge}<span class="badge">{badge}</span>{/if}<span class="subj">{row.subject || '(no subject)'}</span><span class="snip">{' · '}{@render snippet(row.snippet)}</span></span>
+        <span class="from" dir="auto">{senderSummary(row.participants, row.count, me)}</span>
+        <span class="text">{#if badge}<span class="badge">{badge}</span>{/if}<span class="subj" dir="auto">{row.subject || '(no subject)'}</span><span class="snip" dir="auto">{' · '}{@render snippet(row.snippet)}</span></span>
         {#if row.attach}<Paperclip size={16} strokeWidth={1.5} />{/if}
         {#if row.starred}<Star size={16} strokeWidth={1.5} class="star" />{/if}
         <span class="date" class:wake={waking}>{when}</span>
@@ -217,8 +217,8 @@
   .cell {
     position: absolute;
     top: 0;
-    left: 0;
-    right: 0;
+    left: 8px;
+    right: 8px;
     will-change: transform;
   }
   .under {
@@ -243,15 +243,17 @@
     color: var(--star);
   }
   .row {
+    --row-bg: var(--bg);
     position: absolute;
     inset: 0;
     display: flex;
     align-items: center;
     gap: 12px;
     padding: 0 12px;
+    border-radius: var(--radius);
     cursor: default;
     color: var(--text-2);
-    background: var(--bg);
+    background: var(--row-bg);
   }
   .row.dragging {
     transition: none;
@@ -260,13 +262,13 @@
     transition: transform 0.15s ease-out;
   }
   .row:hover {
-    background: var(--hover);
-  }
-  .row.checked {
-    background: var(--selected);
+    --row-bg: var(--hover-solid);
   }
   .row.selected {
-    background: var(--selected);
+    --row-bg: var(--selected-solid);
+  }
+  .row.checked {
+    --row-bg: var(--checked-solid);
   }
   .lead {
     flex: none;
@@ -276,8 +278,8 @@
     height: 16px;
   }
   .dot {
-    width: 8px;
-    height: 8px;
+    width: 7px;
+    height: 7px;
     border-radius: 50%;
   }
   .unread .dot {
@@ -285,8 +287,8 @@
   }
   .chk {
     display: none;
-    width: 16px;
-    height: 16px;
+    width: 15px;
+    height: 15px;
     margin: 0;
     accent-color: var(--accent);
     cursor: pointer;
@@ -303,11 +305,12 @@
   }
   .from {
     flex: none;
-    width: 180px;
+    width: 176px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
     color: var(--text);
+    text-align: left;
   }
   .unread .from {
     font-weight: 600;
@@ -323,18 +326,26 @@
     color: var(--text);
   }
   .unread .subj {
-    font-weight: 500;
+    font-weight: 600;
+  }
+  .snip {
+    color: var(--text-2);
   }
   mark {
-    background: color-mix(in srgb, var(--accent) 24%, transparent);
-    color: var(--text);
+    background: rgb(255 212 0 / 0.35);
+    color: inherit;
     border-radius: 2px;
   }
   .date {
     flex: none;
     min-width: 56px;
     text-align: right;
-    font-size: 13px;
+    font-size: 12px;
+    color: var(--text-2);
+  }
+  .unread .date {
+    color: var(--text);
+    font-weight: 500;
   }
   .row :global(.star) {
     color: var(--star);
@@ -342,16 +353,17 @@
   }
   .row > :global(svg) {
     flex: none;
+    color: var(--text-3);
   }
   .acts {
     display: none;
     position: absolute;
     top: 50%;
-    right: 8px;
+    right: 6px;
     transform: translateY(-50%);
-    gap: 2px;
-    padding-left: 12px;
-    background: var(--hover);
+    gap: 1px;
+    padding-left: 16px;
+    background: linear-gradient(to right, transparent, var(--row-bg) 16px);
   }
   .row:hover .acts {
     display: flex;
@@ -365,10 +377,11 @@
     width: 28px;
     height: 28px;
     border-radius: var(--radius);
+    background: var(--row-bg);
     color: var(--text-2);
   }
   .acts button:hover {
-    background: var(--selected);
+    background: color-mix(in srgb, var(--text) 8%, var(--row-bg));
     color: var(--text);
   }
   .acts button.on :global(svg) {
@@ -377,27 +390,31 @@
   }
   .compact {
     align-items: flex-start;
-    padding-top: 10px;
-    gap: 8px;
+    padding: 12px 16px 0 8px;
+    gap: 6px;
+    border-radius: 0;
     touch-action: pan-y;
     user-select: none;
     -webkit-user-select: none;
   }
+  .cell:has(.compact) {
+    left: 0;
+    right: 0;
+  }
   .compact .lead {
-    width: 24px;
-    height: 24px;
-    margin-top: -2px;
+    width: 16px;
+    height: 20px;
   }
   .compact .chk {
-    width: 22px;
-    height: 22px;
+    width: 20px;
+    height: 20px;
   }
   .two {
     flex: 1;
     min-width: 0;
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 3px;
   }
   .l1,
   .l2 {
@@ -410,5 +427,14 @@
     flex: 1;
     width: auto;
     min-width: 0;
+    font-size: 15px;
+    line-height: 20px;
+  }
+  .l2 {
+    font-size: 14px;
+  }
+  .l2 > :global(svg) {
+    flex: none;
+    color: var(--text-3);
   }
 </style>
