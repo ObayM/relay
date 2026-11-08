@@ -2,28 +2,38 @@ pub mod conn;
 pub mod sync;
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, HashMap},
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, AtomicI64, Ordering},
     },
     time::Duration,
 };
 
-use anyhow::Result;
+use anyhow::{Result, anyhow};
 use async_imap::extensions::idle::IdleResponse;
+use relay_proto::ServerMsg;
 use rusqlite::OptionalExtension;
-use tokio::{sync::mpsc, time::Instant};
+use tokio::{
+    sync::{broadcast, mpsc, oneshot},
+    time::Instant,
+};
 
 use crate::{
     config::Config,
     db::{Db, now_ms},
+    ops,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub type FetchReply = oneshot::Sender<Result<Option<Vec<u8>>>>;
+
 pub enum Job {
     SyncFolder(i64),
-    SyncAll,
+    Ops,
+    /// Bodies a client is waiting for, fetched before the background queue.
+    Bodies(Vec<i64>),
+    /// A raw message (`section` None) or one part, straight from IMAP.
+    Fetch { message_id: i64, section: Option<String>, reply: FetchReply },
 }
 
 #[derive(Default)]
@@ -33,17 +43,28 @@ pub struct Status {
     pub last_idle_event_ms: AtomicI64,
 }
 
+/// Folder each connected client is looking at, polled every `poll_active_secs`.
+pub type Viewing = Arc<Mutex<HashMap<u64, i64>>>;
+
+#[derive(Clone)]
 pub struct Engine {
     pub jobs: mpsc::UnboundedSender<Job>,
     pub status: Arc<Status>,
+    pub events: broadcast::Sender<ServerMsg>,
+    pub viewing: Viewing,
 }
 
 pub fn start(cfg: Arc<Config>, db: Db, proxy_key: Vec<u8>) -> Engine {
     let (tx, rx) = mpsc::unbounded_channel();
-    let status = Arc::new(Status::default());
-    tokio::spawn(worker(cfg.clone(), db.clone(), proxy_key, rx, status.clone()));
-    tokio::spawn(idle(cfg, db, tx.clone(), status.clone()));
-    Engine { jobs: tx, status }
+    let engine = Engine {
+        jobs: tx.clone(),
+        status: Arc::new(Status::default()),
+        events: broadcast::channel(256).0,
+        viewing: Viewing::default(),
+    };
+    tokio::spawn(worker(cfg.clone(), db.clone(), proxy_key, rx, engine.clone()));
+    tokio::spawn(idle(cfg, db, tx, engine.status.clone()));
+    engine
 }
 
 struct Backoff(u32);
@@ -57,14 +78,39 @@ impl Backoff {
     }
 }
 
-async fn worker(cfg: Arc<Config>, db: Db, key: Vec<u8>, mut rx: mpsc::UnboundedReceiver<Job>, status: Arc<Status>) {
+#[derive(Default)]
+struct Queue {
+    fetches: Vec<(i64, Option<String>, FetchReply)>,
+    ops: bool,
+    want: Vec<i64>,
+    folders: BTreeSet<i64>,
+}
+
+impl Queue {
+    fn push(&mut self, j: Job) {
+        match j {
+            Job::SyncFolder(id) => {
+                self.folders.insert(id);
+            }
+            Job::Ops => self.ops = true,
+            Job::Bodies(ids) => self.want.extend(ids),
+            Job::Fetch { message_id, section, reply } => self.fetches.push((message_id, section, reply)),
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.fetches.is_empty() && !self.ops && self.want.is_empty() && self.folders.is_empty()
+    }
+}
+
+async fn worker(cfg: Arc<Config>, db: Db, key: Vec<u8>, mut rx: mpsc::UnboundedReceiver<Job>, engine: Engine) {
     let mut backoff = Backoff(0);
     loop {
-        match run_worker(&cfg, &db, &key, &mut rx, &status, &mut backoff).await {
+        match run_worker(&cfg, &db, &key, &mut rx, &engine, &mut backoff).await {
             Ok(()) => return,
             Err(e) => tracing::warn!(error = format!("{e:#}"), "imap worker disconnected"),
         }
-        status.worker_connected.store(false, Ordering::Relaxed);
+        engine.status.worker_connected.store(false, Ordering::Relaxed);
         backoff.wait().await;
     }
 }
@@ -74,54 +120,80 @@ async fn run_worker(
     db: &Db,
     key: &[u8],
     rx: &mut mpsc::UnboundedReceiver<Job>,
-    status: &Status,
+    engine: &Engine,
     backoff: &mut Backoff,
 ) -> Result<()> {
     let s = conn::connect(&cfg.imap, &cfg.account).await?;
     let own_domain = cfg.account.user.rsplit('@').next().unwrap_or("").to_ascii_lowercase();
     let mut w = sync::Worker::new(s, db.clone(), own_domain, key.to_vec());
-    status.worker_connected.store(true, Ordering::Relaxed);
+    engine.status.worker_connected.store(true, Ordering::Relaxed);
     w.discover().await?;
+    ops::run(&mut w, &engine.events).await?;
     w.sync_all().await?;
     backoff.0 = 0;
     tracing::info!("initial sync done");
 
     let poll = Duration::from_secs(cfg.imap.poll_secs);
+    let active = Duration::from_secs(cfg.imap.poll_active_secs);
     let mut next_poll = Instant::now() + poll;
+    let mut next_active = Instant::now() + active;
+    let mut q = Queue::default();
     loop {
-        let mut jobs = BTreeSet::new();
         while let Ok(j) = rx.try_recv() {
-            jobs.insert(j);
+            q.push(j);
         }
-        if !jobs.is_empty() {
-            run_jobs(&mut w, jobs).await?;
+        if !q.is_empty() {
+            run_queue(&mut w, &mut q, &engine.events).await?;
             continue;
         }
-        if w.fetch_bodies().await? > 0 {
+        if w.fetch_bodies(&[]).await? > 0 {
             continue;
         }
         tokio::select! {
             j = rx.recv() => match j {
-                Some(j) => run_jobs(&mut w, BTreeSet::from([j])).await?,
+                Some(j) => q.push(j),
                 None => return Ok(()),
             },
             _ = tokio::time::sleep_until(next_poll) => {
-                for id in w.poll().await? {
-                    w.sync_folder(id).await?;
-                }
+                q.folders.extend(w.poll(None).await?);
                 next_poll = Instant::now() + poll;
+            }
+            _ = tokio::time::sleep_until(next_active) => {
+                let inbox: Option<i64> =
+                    db.mail().query_row("SELECT id FROM folders WHERE role = 'inbox'", [], |r| r.get(0)).optional()?;
+                let mut viewed: Vec<i64> = engine.viewing.lock().unwrap().values().copied().filter(|&f| Some(f) != inbox).collect();
+                viewed.sort_unstable();
+                viewed.dedup();
+                if !viewed.is_empty() {
+                    q.folders.extend(w.poll(Some(&viewed)).await?);
+                }
+                next_active = Instant::now() + active;
             }
         }
     }
 }
 
-async fn run_jobs(w: &mut sync::Worker, jobs: BTreeSet<Job>) -> Result<()> {
-    if jobs.contains(&Job::SyncAll) {
-        w.discover().await?;
-        return w.sync_all().await;
-    }
-    for j in jobs {
-        if let Job::SyncFolder(id) = j {
+/// Runs the highest priority tier: fetches, then ops, then wanted bodies, then syncs.
+async fn run_queue(w: &mut sync::Worker, q: &mut Queue, events: &broadcast::Sender<ServerMsg>) -> Result<()> {
+    if !q.fetches.is_empty() {
+        for (id, section, reply) in std::mem::take(&mut q.fetches) {
+            match w.fetch_section(id, section.as_deref()).await {
+                Ok(v) => drop(reply.send(Ok(v))),
+                Err(e) if conn::is_permanent(&e) => drop(reply.send(Err(e))),
+                Err(e) => {
+                    let _ = reply.send(Err(anyhow!("{e:#}")));
+                    return Err(e);
+                }
+            }
+        }
+    } else if q.ops {
+        q.ops = false;
+        ops::run(w, events).await?;
+    } else if !q.want.is_empty() {
+        let want = std::mem::take(&mut q.want);
+        w.fetch_bodies(&want).await?;
+    } else {
+        for id in std::mem::take(&mut q.folders) {
             w.sync_folder(id).await?;
         }
     }

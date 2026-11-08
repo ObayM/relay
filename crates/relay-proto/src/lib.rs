@@ -15,3 +15,216 @@ pub struct Health {
     pub last_idle_event_secs: Option<u64>,
     pub outbox_overdue: u32,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ApiError {
+    pub error: ErrorBody,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ErrorBody {
+    pub code: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Me {
+    pub user: String,
+    pub account: String,
+    pub version: String,
+    pub scopes: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Addr {
+    pub name: Option<String>,
+    pub addr: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Folder {
+    pub id: i64,
+    pub path: String,
+    pub name: String,
+    pub role: Option<String>,
+    pub total: i64,
+    pub unread: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ThreadFolder {
+    pub folder_id: i64,
+    pub sort_date: i64,
+    pub count: i64,
+    pub unread: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Thread {
+    pub id: i64,
+    pub subject: Option<String>,
+    pub snippet: Option<String>,
+    pub first_date: Option<i64>,
+    pub last_date: Option<i64>,
+    pub participants: Vec<Addr>,
+    pub message_count: i64,
+    pub unread_count: i64,
+    pub starred: bool,
+    pub has_attachments: bool,
+    pub folders: Vec<ThreadFolder>,
+}
+
+/// Message flag bits.
+pub mod flags {
+    pub const SEEN: i64 = 1;
+    pub const FLAGGED: i64 = 2;
+    pub const ANSWERED: i64 = 4;
+    pub const DRAFT: i64 = 8;
+    pub const DELETED: i64 = 16;
+    pub const FORWARDED: i64 = 32;
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MessageHeader {
+    pub id: i64,
+    pub thread_id: Option<i64>,
+    pub folder_id: i64,
+    pub msgid: Option<String>,
+    pub date: Option<i64>,
+    pub flags: i64,
+    pub from: Option<Addr>,
+    pub to: Vec<Addr>,
+    pub cc: Vec<Addr>,
+    pub bcc: Vec<Addr>,
+    pub reply_to: Vec<Addr>,
+    pub subject: Option<String>,
+    pub snippet: Option<String>,
+    pub in_reply_to: Option<String>,
+    pub references: Vec<String>,
+    pub list_id: Option<String>,
+    pub can_unsubscribe: bool,
+    pub is_bulk: bool,
+    pub has_attachments: bool,
+    pub size: Option<i64>,
+    pub body_ready: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Part {
+    pub section: String,
+    pub cid: Option<String>,
+    pub filename: Option<String>,
+    pub mime: String,
+    pub size: i64,
+    pub disposition: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Body {
+    pub id: i64,
+    pub text: String,
+    pub safe_html: Option<String>,
+    pub parts: Vec<Part>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ThreadPage {
+    pub threads: Vec<Thread>,
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ThreadDetail {
+    pub thread: Thread,
+    pub messages: Vec<MessageHeader>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MessageDetail {
+    pub header: MessageHeader,
+    /// None while the body hasn't been downloaded yet; it's queued with priority.
+    pub body: Option<Body>,
+}
+
+/// One changed entity with its current state. `data: None` means it was deleted.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Change {
+    Folder { id: i64, data: Option<Folder> },
+    Thread { id: i64, data: Option<Thread> },
+    Message { id: i64, data: Option<MessageHeader> },
+    BodyReady { id: i64 },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Changes {
+    pub from: i64,
+    pub to: i64,
+    pub items: Vec<Change>,
+    /// Client op ids whose effects are included, so optimistic state can be dropped.
+    pub ops: Vec<String>,
+    /// More changes are waiting after `to`.
+    pub more: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Snapshot {
+    /// Change log position when this page was read. Catch up from the first page's cursor after the last page.
+    pub cursor: i64,
+    /// Pass as `?page=` for the next page; None on the last one.
+    pub next_page: Option<String>,
+    pub folders: Vec<Folder>,
+    pub threads: Vec<Thread>,
+    pub messages: Vec<MessageHeader>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ActionArgs {
+    pub folder_id: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ActionRequest {
+    pub op_id: String,
+    /// archive | trash | delete_forever | spam | not_spam | move | star | unstar | read | unread
+    pub op: String,
+    #[serde(default)]
+    pub thread_ids: Vec<i64>,
+    #[serde(default)]
+    pub message_ids: Vec<i64>,
+    /// The folder the user is looking at; thread moves act on the thread's messages in it.
+    pub folder_id: Option<i64>,
+    #[serde(default)]
+    pub args: ActionArgs,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ActionAccepted {
+    pub op_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub enum ClientMsg {
+    Hello {
+        cursor: Option<i64>,
+        #[serde(default)]
+        client: Option<String>,
+        #[serde(default)]
+        device: Option<String>,
+    },
+    View { folder: Option<i64> },
+    WantBodies { ids: Vec<i64> },
+    Ping,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub enum ServerMsg {
+    Changes(Changes),
+    Bodies { items: Vec<Body> },
+    Reset,
+    OpFailed { op_id: String, reason: String },
+    SyncProgress { folder: i64, done: u64, total: u64 },
+    Pong,
+}

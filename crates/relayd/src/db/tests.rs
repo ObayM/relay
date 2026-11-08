@@ -173,3 +173,74 @@ fn folder_state_logs_only_real_changes() {
     store::save_folder_state(&c, inbox, 7, Some(11), Some(4), 0).unwrap();
     assert_eq!(logged(&c), n + 1);
 }
+
+fn action(op_id: &str, op: &str, thread: i64, folder: Option<i64>) -> relay_proto::ActionRequest {
+    relay_proto::ActionRequest {
+        op_id: op_id.into(),
+        op: op.into(),
+        thread_ids: vec![thread],
+        message_ids: vec![],
+        folder_id: folder,
+        args: Default::default(),
+    }
+}
+
+#[test]
+fn optimistic_move_keeps_server_location() {
+    let (db, inbox, _) = setup();
+    let archive = store::upsert_folder(&db.mail(), "Archive", "Archive", Some("archive"), Some("/"), true).unwrap();
+    let t = insert(&db.mail(), msg(inbox, 5, "a@x", &[], "ali@x.com", "Plans", 1000, 0));
+    let before = super::max_seq(&db.mail()).unwrap();
+
+    assert!(crate::ops::apply(&db, &action("op1", "archive", t, Some(inbox))).unwrap());
+    assert!(!crate::ops::apply(&db, &action("op1", "archive", t, Some(inbox))).unwrap());
+    assert!(matches!(
+        crate::ops::apply(&db, &action("op2", "archive", t, None)),
+        Err(crate::ops::Rejected::BadRequest(_))
+    ));
+
+    let c = db.mail();
+    let (folder, uid, of, ou): (i64, i64, i64, i64) = c
+        .query_row("SELECT folder_id, uid, orig_folder_id, orig_uid FROM messages", [], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })
+        .unwrap();
+    assert_eq!((folder, of, ou), (archive, inbox, 5));
+    assert!(uid < 0);
+    assert_eq!(store::local_uids(&c, inbox).unwrap(), vec![5]);
+    assert!(store::local_uids(&c, archive).unwrap().is_empty());
+    assert_eq!(count(&c, &format!("SELECT count(*) FROM thread_folders WHERE folder_id = {archive}")), 1);
+    assert_eq!(count(&c, &format!("SELECT count(*) FROM thread_folders WHERE folder_id = {inbox}")), 0);
+
+    let crate::api::rows::Since::Changes(ch) = crate::api::rows::changes_since(&c, before, 100).unwrap() else { panic!() };
+    assert_eq!(ch.ops, vec!["op1".to_string()]);
+    assert!(ch.items.iter().any(|i| matches!(i, relay_proto::Change::Thread { data: Some(_), .. })));
+
+    // The server expunging the original UID removes the moved row too.
+    let threads = store::delete_uids(&c, inbox, &[5]).unwrap();
+    assert_eq!(threads, vec![t]);
+}
+
+#[test]
+fn flag_ops_and_delete_forever() {
+    let (db, inbox, _) = setup();
+    let trash = store::upsert_folder(&db.mail(), "Trash", "Trash", Some("trash"), Some("/"), true).unwrap();
+    let t = insert(&db.mail(), msg(inbox, 1, "a@x", &[], "ali@x.com", "Plans", 1000, 0));
+    insert(&db.mail(), msg(inbox, 2, "b@x", &["a@x"], "ali@x.com", "Re: Plans", 2000, 0));
+
+    crate::ops::apply(&db, &action("r", "read", t, None)).unwrap();
+    assert_eq!(count(&db.mail(), "SELECT count(*) FROM messages WHERE flags & 1 = 1"), 2);
+    crate::ops::apply(&db, &action("s", "star", t, None)).unwrap();
+    assert_eq!(count(&db.mail(), "SELECT count(*) FROM messages WHERE flags & 2 = 2 AND uid = 2"), 1);
+
+    assert!(matches!(
+        crate::ops::apply(&db, &action("d0", "delete_forever", t, Some(inbox))),
+        Err(crate::ops::Rejected::NotFound(_) | crate::ops::Rejected::BadRequest(_))
+    ));
+    crate::ops::apply(&db, &action("tr", "trash", t, Some(inbox))).unwrap();
+    crate::ops::apply(&db, &action("d1", "delete_forever", t, Some(trash))).unwrap();
+    assert_eq!(count(&db.mail(), "SELECT count(*) FROM messages"), 0);
+    assert_eq!(count(&db.mail(), "SELECT count(*) FROM threads"), 0);
+    let args: String = db.state().query_row("SELECT args_json FROM pending_ops WHERE op_id = 'd1'", [], |r| r.get(0)).unwrap();
+    assert!(args.contains(&format!("[{inbox},1]")) && args.contains(&format!("[{inbox},2]")), "{args}");
+}

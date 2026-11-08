@@ -127,7 +127,12 @@ pub fn save_folder_state(
 }
 
 pub fn local_uids(conn: &Connection, folder_id: i64) -> Result<Vec<u32>> {
-    let mut q = conn.prepare_cached("SELECT uid FROM messages WHERE folder_id = ? ORDER BY uid")?;
+    // Rows we moved optimistically still count as being in their old folder until the server agrees.
+    let mut q = conn.prepare_cached(
+        "SELECT uid FROM messages WHERE folder_id = ?1 AND uid > 0 AND orig_folder_id IS NULL
+         UNION SELECT orig_uid FROM messages WHERE orig_folder_id = ?1
+         ORDER BY 1",
+    )?;
     let rows = q.query_map([folder_id], |r| r.get(0))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
@@ -150,7 +155,11 @@ fn addrs_json(a: &[mime::Addr]) -> Result<Option<String>> {
 /// updated. Returns the affected thread id, if any.
 pub fn insert_message(conn: &Connection, m: &NewMessage, own_domain: &str) -> Result<Option<i64>> {
     if conn
-        .query_row("SELECT 1 FROM messages WHERE folder_id = ? AND uid = ?", params![m.folder_id, m.uid], |_| Ok(()))
+        .query_row(
+            "SELECT 1 FROM messages WHERE (folder_id = ?1 AND uid = ?2) OR (orig_folder_id = ?1 AND orig_uid = ?2)",
+            params![m.folder_id, m.uid],
+            |_| Ok(()),
+        )
         .optional()?
         .is_some()
     {
@@ -258,7 +267,10 @@ fn copy_body(conn: &Connection, src: i64, dst: i64) -> Result<()> {
 /// Returns the thread id when the flags actually changed.
 pub fn update_flags(conn: &Connection, folder_id: i64, uid: u32, flags: i64, modseq: Option<u64>) -> Result<Option<i64>> {
     let row: Option<(i64, i64, Option<i64>)> = conn
-        .prepare_cached("SELECT id, flags, thread_id FROM messages WHERE folder_id = ? AND uid = ?")?
+        .prepare_cached(
+            "SELECT id, flags, thread_id FROM messages
+             WHERE (folder_id = ?1 AND uid = ?2 AND orig_folder_id IS NULL) OR (orig_folder_id = ?1 AND orig_uid = ?2)",
+        )?
         .query_row(params![folder_id, uid], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
         .optional()?;
     let Some((id, old, thread)) = row else { return Ok(None) };
@@ -274,7 +286,10 @@ pub fn update_flags(conn: &Connection, folder_id: i64, uid: u32, flags: i64, mod
 /// Deletes messages by UID and returns the threads that need recomputing.
 pub fn delete_uids(conn: &Connection, folder_id: i64, uids: &[u32]) -> Result<Vec<i64>> {
     let mut threads = vec![];
-    let mut find = conn.prepare_cached("SELECT id, thread_id FROM messages WHERE folder_id = ? AND uid = ?")?;
+    let mut find = conn.prepare_cached(
+        "SELECT id, thread_id FROM messages
+         WHERE (folder_id = ?1 AND uid = ?2 AND orig_folder_id IS NULL) OR (orig_folder_id = ?1 AND orig_uid = ?2)",
+    )?;
     for &uid in uids {
         let Some((id, thread)) = find
             .query_row(params![folder_id, uid], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<i64>>(1)?)))
@@ -282,14 +297,18 @@ pub fn delete_uids(conn: &Connection, folder_id: i64, uids: &[u32]) -> Result<Ve
         else {
             continue;
         };
-        conn.prepare_cached("DELETE FROM messages_fts WHERE rowid = ?")?.execute([id])?;
-        conn.prepare_cached("DELETE FROM bodies WHERE message_id = ?")?.execute([id])?;
-        conn.prepare_cached("DELETE FROM parts WHERE message_id = ?")?.execute([id])?;
-        conn.prepare_cached("DELETE FROM messages WHERE id = ?")?.execute([id])?;
-        log_change(conn, "message", id, "delete")?;
+        delete_message(conn, id)?;
         threads.extend(thread);
     }
     Ok(threads)
+}
+
+pub fn delete_message(conn: &Connection, id: i64) -> Result<()> {
+    conn.prepare_cached("DELETE FROM messages_fts WHERE rowid = ?")?.execute([id])?;
+    conn.prepare_cached("DELETE FROM bodies WHERE message_id = ?")?.execute([id])?;
+    conn.prepare_cached("DELETE FROM parts WHERE message_id = ?")?.execute([id])?;
+    conn.prepare_cached("DELETE FROM messages WHERE id = ?")?.execute([id])?;
+    log_change(conn, "message", id, "delete")
 }
 
 fn fts_put(conn: &Connection, id: i64, body: Option<(&str, &str)>) -> Result<()> {
@@ -333,14 +352,17 @@ pub struct PendingBody {
     pub path: String,
 }
 
-/// Next bodies to fetch, all from the same folder, in PLAN 7.10 priority order.
-pub fn pending_bodies(conn: &Connection, limit: usize) -> Result<Vec<PendingBody>> {
-    let mut q = conn.prepare_cached(
-        "SELECT m.id, m.uid, m.size, f.id, f.path FROM messages m JOIN folders f ON f.id = m.folder_id
-         WHERE m.body_state = 0
-         ORDER BY (f.role = 'inbox' AND m.flags & 1 = 0) DESC, f.role = 'inbox' DESC, f.role = 'sent' DESC, m.date DESC
-         LIMIT ?",
-    )?;
+/// Next bodies to fetch, all from the same server folder, in PLAN 7.10 priority order after the `want`ed ones.
+pub fn pending_bodies(conn: &Connection, limit: usize, want: &[i64]) -> Result<Vec<PendingBody>> {
+    let want = want.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(",");
+    let mut q = conn.prepare(&format!(
+        "SELECT m.id, COALESCE(m.orig_uid, m.uid), m.size, f.id, f.path
+         FROM messages m JOIN folders f ON f.id = COALESCE(m.orig_folder_id, m.folder_id)
+         WHERE m.body_state = 0 AND COALESCE(m.orig_uid, m.uid) > 0
+         ORDER BY m.id IN ({want}) DESC, (f.role = 'inbox' AND m.flags & 1 = 0) DESC, f.role = 'inbox' DESC,
+            f.role = 'sent' DESC, m.date DESC
+         LIMIT ?"
+    ))?;
     let rows: Vec<PendingBody> = q
         .query_map([limit as i64 * 4], |r| {
             Ok(PendingBody { id: r.get(0)?, uid: r.get(1)?, size: r.get(2)?, folder_id: r.get(3)?, path: r.get(4)? })

@@ -41,15 +41,39 @@ pub async fn connect(cfg: &Imap, acct: &Account) -> Result<Session> {
     tokio::time::timeout(TIMEOUT, fut).await.context("IMAP connect timed out")?
 }
 
-/// Runs a command, handing each untagged response to `each`. Fails unless the tagged status is OK.
+/// The server answered NO or BAD: retrying the same command won't help.
+#[derive(Debug)]
+pub struct ImapNo(pub String);
+
+impl std::fmt::Display for ImapNo {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for ImapNo {}
+
+pub fn is_permanent(e: &anyhow::Error) -> bool {
+    e.chain().any(|c| {
+        c.downcast_ref::<ImapNo>().is_some()
+            || matches!(
+                c.downcast_ref::<async_imap::error::Error>(),
+                Some(async_imap::error::Error::No(_) | async_imap::error::Error::Bad(_))
+            )
+    })
+}
+
+/// Runs a command, handing each response (including the tagged OK) to `each`. Fails unless the tagged status is OK.
 pub async fn raw(s: &mut Session, cmd: &str, mut each: impl FnMut(&Response<'_>)) -> Result<()> {
     let id = s.run_command(cmd).await?;
     while let Some(r) = s.read_response().await? {
         if let Response::Done { tag, status, outcome, .. } = r.parsed() {
             if *tag == id {
                 if !matches!(status, Status::Ok) {
-                    bail!("{} failed: {:?} {}", verb(cmd), status, outcome.information.as_deref().unwrap_or(""));
+                    let info = outcome.information.as_deref().unwrap_or("");
+                    return Err(ImapNo(format!("{} failed: {:?} {}", verb(cmd), status, info)).into());
                 }
+                each(r.parsed());
                 return Ok(());
             }
         }

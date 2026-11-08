@@ -1,7 +1,9 @@
+mod api;
 mod config;
 mod db;
 mod imap;
 mod mime;
+mod ops;
 mod proxy;
 
 use std::sync::{Arc, atomic::Ordering};
@@ -19,17 +21,31 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     let cfg = Arc::new(config::Config::load()?);
+    let db = db::Db::open(&cfg.storage.data_dir)?;
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("token") {
+        return api::auth::token_cli(&db, &args[1..]);
+    }
     tracing::info!(listen = %cfg.server.listen, "starting relayd");
 
-    let db = db::Db::open(&cfg.storage.data_dir)?;
     let proxy_key = db.secret("proxy_hmac", 32)?;
-    let engine = imap::start(cfg.clone(), db.clone(), proxy_key);
+    let engine = imap::start(cfg.clone(), db.clone(), proxy_key.clone());
+    let images = proxy::ImageCache::new(cfg.storage.data_dir.join("images"), cfg.storage.image_cache_mb * 1024 * 1024)?;
+    let state = Arc::new(api::AppState {
+        db: db.clone(),
+        cfg: cfg.clone(),
+        engine: engine.clone(),
+        proxy_key,
+        images,
+        next_conn: Default::default(),
+    });
 
     let web = &cfg.server.web_dir;
     let spa = ServeDir::new(web).fallback(ServeFile::new(web.join("index.html")));
     let app = Router::new()
         .route("/health", get(health))
         .with_state(engine.status.clone())
+        .merge(api::router(state))
         .fallback_service(spa);
 
     let listener = tokio::net::TcpListener::bind(cfg.server.listen).await?;

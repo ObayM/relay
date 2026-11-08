@@ -39,13 +39,11 @@ fn mac(key: &[u8], url: &str) -> Vec<u8> {
     m.finalize().into_bytes()[..16].to_vec()
 }
 
-#[allow(dead_code)]
 pub struct Image {
     pub content_type: String,
     pub body: bytes::Bytes,
 }
 
-#[allow(dead_code)]
 #[derive(Debug)]
 pub enum ProxyError {
     /// Bad scheme or a private/loopback/link-local address.
@@ -69,7 +67,6 @@ impl fmt::Display for ProxyError {
 
 impl StdError for ProxyError {}
 
-#[allow(dead_code)]
 pub struct ImageCache {
     dir: PathBuf,
     cap_bytes: u64,
@@ -78,7 +75,6 @@ pub struct ImageCache {
     allow_private: bool,
 }
 
-#[allow(dead_code)]
 impl ImageCache {
     pub fn new(dir: PathBuf, cap_bytes: u64) -> anyhow::Result<Self> {
         Self::build(dir, cap_bytes, false)

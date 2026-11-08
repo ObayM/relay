@@ -9,6 +9,7 @@ use async_imap::{
     types::{Fetch, Flag, Name},
 };
 use futures::TryStreamExt;
+use rusqlite::OptionalExtension;
 
 use super::conn::{Session, decode_mutf7, quote, raw};
 use crate::{
@@ -224,13 +225,11 @@ impl Worker {
     }
 
     /// Fetches and stores the next batch of bodies. Returns how many were handled.
-    pub async fn fetch_bodies(&mut self) -> Result<usize> {
-        let pending = store::pending_bodies(&self.db.mail(), BODY_BATCH)?;
+    pub async fn fetch_bodies(&mut self, want: &[i64]) -> Result<usize> {
+        let pending = store::pending_bodies(&self.db.mail(), BODY_BATCH, want)?;
         let Some(first) = pending.first() else { return Ok(0) };
         let path = first.path.clone();
-        if self.selected.as_deref() != Some(path.as_str()) {
-            self.select_condstore(&path).await?;
-        }
+        self.select(&path).await?;
 
         let by_uid: HashMap<u32, i64> = pending.iter().map(|p| (p.uid, p.id)).collect();
         let small: Vec<u32> = pending.iter().filter(|p| p.size.unwrap_or(0) < BIG_MESSAGE).map(|p| p.uid).collect();
@@ -284,17 +283,52 @@ impl Worker {
         Ok(parsed.len())
     }
 
-    /// STATUS every folder and return the ones that changed since their last sync.
-    pub async fn poll(&mut self) -> Result<Vec<i64>> {
+    /// STATUS each folder (all of them, or `only`) and return the ones that changed since their last sync.
+    pub async fn poll(&mut self, only: Option<&[i64]>) -> Result<Vec<i64>> {
         let folders = store::folders(&self.db.mail())?;
         let mut changed = vec![];
-        for f in folders.iter().filter(|f| f.selectable) {
+        for f in folders.iter().filter(|f| f.selectable && only.is_none_or(|o| o.contains(&f.id))) {
             let st = self.s.status(&f.path, "(MESSAGES UIDNEXT HIGHESTMODSEQ)").await?;
             if st.uid_next != f.uidnext || st.highest_modseq != f.highestmodseq || st.exists as i64 != f.total {
                 changed.push(f.id);
             }
         }
         Ok(changed)
+    }
+
+    pub async fn select(&mut self, path: &str) -> Result<()> {
+        if self.selected.as_deref() != Some(path) {
+            self.select_condstore(path).await?;
+        }
+        Ok(())
+    }
+
+    /// Raw bytes of a message (`section` None) or of one MIME part, still transfer-encoded, from where the server has it.
+    pub async fn fetch_section(&mut self, message_id: i64, section: Option<&str>) -> Result<Option<Vec<u8>>> {
+        let loc: Option<(String, i64)> = self
+            .db
+            .mail()
+            .query_row(
+                "SELECT f.path, COALESCE(m.orig_uid, m.uid) FROM messages m
+                 JOIN folders f ON f.id = COALESCE(m.orig_folder_id, m.folder_id) WHERE m.id = ?",
+                [message_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let Some((path, uid)) = loc.filter(|l| l.1 > 0) else { return Ok(None) };
+        self.select(&path).await?;
+        let mut out = None;
+        raw(&mut self.s, &format!("UID FETCH {uid} (UID BODY.PEEK[{}])", section.unwrap_or("")), |r| {
+            if let Response::Fetch(_, attrs) = r {
+                for a in attrs {
+                    if let AttributeValue::BodySection { data: Some(d), .. } = a {
+                        out = Some(d.to_vec());
+                    }
+                }
+            }
+        })
+        .await?;
+        Ok(out)
     }
 
     async fn select_condstore(&mut self, path: &str) -> Result<Selected> {

@@ -29,8 +29,10 @@ CREATE TABLE messages(
   is_bulk INTEGER,
   has_attachments INTEGER,
   body_state INTEGER NOT NULL DEFAULT 0,
+  orig_folder_id INTEGER, orig_uid INTEGER,   -- where the server still has it while our move is pending
   UNIQUE(folder_id, uid)
 );
+CREATE INDEX messages_orig ON messages(orig_folder_id, orig_uid) WHERE orig_folder_id IS NOT NULL;
 CREATE INDEX messages_folder_date ON messages(folder_id, date DESC);
 CREATE INDEX messages_thread ON messages(thread_id);
 CREATE INDEX messages_msgid ON messages(msgid);

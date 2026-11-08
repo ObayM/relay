@@ -17,6 +17,7 @@ const STATE_MIGRATIONS: &[&str] = &[include_str!("state_v1.sql")];
 pub struct Db {
     mail: Arc<Mutex<Connection>>,
     state: Arc<Mutex<Connection>>,
+    commits: tokio::sync::watch::Sender<u64>,
 }
 
 impl Db {
@@ -24,7 +25,7 @@ impl Db {
         std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
         let mail = open_conn(&dir.join("mail.db"), MAIL_MIGRATIONS)?;
         let state = open_conn(&dir.join("state.db"), STATE_MIGRATIONS)?;
-        Ok(Db { mail: Arc::new(Mutex::new(mail)), state: Arc::new(Mutex::new(state)) })
+        Self::wrap(mail, state)
     }
 
     #[cfg(test)]
@@ -33,7 +34,23 @@ impl Db {
         migrate(&mail, MAIL_MIGRATIONS)?;
         let state = Connection::open_in_memory()?;
         migrate(&state, STATE_MIGRATIONS)?;
-        Ok(Db { mail: Arc::new(Mutex::new(mail)), state: Arc::new(Mutex::new(state)) })
+        Self::wrap(mail, state)
+    }
+
+    fn wrap(mut mail: Connection, state: Connection) -> Result<Self> {
+        let (commits, _) = tokio::sync::watch::channel(0u64);
+        let tx = commits.clone();
+        // Fires on every mail.db write commit; the writer still holds the mutex, so readers woken
+        // by this see the committed data once they get the lock.
+        mail.commit_hook(Some(move || {
+            tx.send_modify(|n| *n += 1);
+            false
+        }))?;
+        Ok(Db { mail: Arc::new(Mutex::new(mail)), state: Arc::new(Mutex::new(state)), commits })
+    }
+
+    pub fn subscribe(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.commits.subscribe()
     }
 
     pub fn mail(&self) -> MutexGuard<'_, Connection> {
@@ -53,8 +70,7 @@ impl Db {
         {
             return Ok(v);
         }
-        let mut v = vec![0u8; len];
-        std::fs::File::open("/dev/urandom")?.read_exact(&mut v)?;
+        let v = random_bytes(len)?;
         conn.execute("INSERT INTO secrets(name, value) VALUES (?, ?)", params![name, v])?;
         Ok(v)
     }
@@ -81,8 +97,18 @@ fn migrate(conn: &Connection, migrations: &[&str]) -> Result<()> {
     Ok(())
 }
 
+pub fn random_bytes(len: usize) -> Result<Vec<u8>> {
+    let mut v = vec![0u8; len];
+    std::fs::File::open("/dev/urandom")?.read_exact(&mut v)?;
+    Ok(v)
+}
+
 pub fn now_ms() -> i64 {
     jiff::Timestamp::now().as_millisecond()
+}
+
+pub fn max_seq(conn: &Connection) -> Result<i64> {
+    Ok(conn.query_row("SELECT COALESCE(MAX(seq), 0) FROM changes", [], |r| r.get(0))?)
 }
 
 /// Appends to the change log. Payloads aren't stored: catch-up sends each entity's current state.
