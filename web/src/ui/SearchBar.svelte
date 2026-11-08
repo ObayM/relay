@@ -32,13 +32,14 @@
   let focused = $state(false)
   let caret = $state(0)
   let hl = $state(-1)
+  let dismissed = $state(false)
   let contacts = $state.raw<Contact[]>([])
   let contactsAt = 0
 
   const ctx = $derived(focused ? suggestContext(search.q, caret) : null)
   const sugg = $derived(ctx ? suggestions(ctx, { contacts, folders }) : [])
   const showRecents = $derived(focused && !search.q && recents.list.length > 0)
-  const items = $derived<Item[]>(showRecents ? recents.list.map((q) => ({ value: q, label: q })) : sugg)
+  const items = $derived<Item[]>(dismissed ? [] : showRecents ? recents.list.map((q) => ({ value: q, label: q })) : sugg)
   const sig = $derived(items.map((i) => i.value).join('\n'))
   const tokens = $derived(tokenize(search.q))
   const chipList = $derived(chips(tokens))
@@ -56,6 +57,12 @@
   $effect(() => {
     sig
     untrack(() => (hl = showRecents ? -1 : 0))
+  })
+
+  $effect(() => {
+    search.q
+    caret
+    untrack(() => (dismissed = false))
   })
 
   $effect(() => {
@@ -104,7 +111,11 @@
 
   function onkeydown(e: KeyboardEvent) {
     if (e.isComposing) return
-    if (e.key === 'Escape') {
+    if (e.key === 'Escape' && items.length) {
+      // First Esc only closes the popover; the next one clears the search.
+      e.preventDefault()
+      dismissed = true
+    } else if (e.key === 'Escape') {
       clearSearch()
       input.blur()
     } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {

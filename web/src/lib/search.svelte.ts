@@ -27,7 +27,7 @@ let current: { q: string; done: Promise<void> } | null = null
 
 class HttpError extends Error {}
 
-const offlineNow = () => navigator.onLine === false || store.status.state === 'offline'
+const offlineNow = () => navigator.onLine === false
 
 async function fetchSearch(q: string, signal: AbortSignal): Promise<SearchResults> {
   const res = await fetch(`/api/v1/search?q=${encodeURIComponent(q)}&limit=${LIMIT}`, {
@@ -72,7 +72,23 @@ async function load(q: string, my: number, signal: AbortSignal) {
   search.ignored = ignored
   search.mode = mode
   search.settled = true
+  retryLater(mode)
   void store.prefetchThreads(rows.slice(0, 5).map((r) => r.row.id))
+}
+
+let retryTimer: ReturnType<typeof setTimeout> | undefined
+let retryMs = 0
+
+/** Cached results are a fallback: keep retrying the server while the browser thinks it's online. */
+function retryLater(mode: SearchMode) {
+  clearTimeout(retryTimer)
+  if (mode === 'online' || mode === 'idle') {
+    retryMs = 0
+    return
+  }
+  if (!navigator.onLine) return
+  retryMs = Math.min(retryMs ? retryMs * 2 : 1000, 30_000)
+  retryTimer = setTimeout(() => search.q.trim() && void run(), retryMs)
 }
 
 function run(): Promise<void> {
@@ -97,6 +113,8 @@ export function setQuery(q: string) {
   ctl?.abort()
   current = null
   seq++
+  clearTimeout(retryTimer)
+  retryMs = 0
   if (!q.trim()) {
     search.rows = []
     search.ignored = []
