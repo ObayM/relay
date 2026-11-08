@@ -2,6 +2,7 @@
 //! `Relay-Test` folder, plus moving its own test messages out of INBOX/Sent when sending is allowed.
 //! Never records subjects, bodies or other people's addresses.
 
+mod crate_probe;
 mod imap;
 mod smtp;
 
@@ -25,7 +26,7 @@ struct Args {
     /// Where spike-report.json is written
     #[arg(long, default_value = "/out")]
     out: PathBuf,
-    /// Comma-separated probes: caps,folders,status,select,compress,connlimit,qresync,idle,smtp-from,sync
+    /// Comma-separated probes: caps,folders,status,select,compress,connlimit,qresync,crate,idle,smtp-from,sync
     #[arg(long, value_delimiter = ',')]
     only: Vec<String>,
     /// Allow probes that send mail to yourself (idle, smtp-from)
@@ -77,8 +78,8 @@ fn main() -> Result<()> {
     let mut s = Spike { a, user, pass, folders: vec![], total_bytes: 0, report: BTreeMap::new() };
 
     let all = [
-        "caps", "folders", "status", "select", "compress", "connlimit", "qresync", "idle",
-        "smtp-from", "sync",
+        "caps", "folders", "status", "select", "compress", "connlimit", "qresync", "crate",
+        "idle", "smtp-from", "sync",
     ];
     let wanted: Vec<&str> = if s.a.only.is_empty() {
         all.to_vec()
@@ -101,6 +102,7 @@ fn main() -> Result<()> {
             "compress" => s.probe_compress(),
             "connlimit" => s.probe_connlimit(),
             "qresync" => s.probe_qresync(),
+            "crate" => s.probe_crate(),
             "idle" if s.a.allow_send => s.probe_idle(),
             "smtp-from" if s.a.allow_send => s.probe_smtp_from(),
             "idle" | "smtp-from" => {
@@ -415,6 +417,47 @@ impl Spike {
             "flag_change_on_resync": flag_ok, "fetch_has_modseq": has_modseq,
             "changedsince_ok": changedsince_ok, "appenduid": appenduid,
         }));
+        Ok(())
+    }
+
+    fn probe_crate(&mut self) -> Result<()> {
+        let mut c = self.open()?;
+        self.ensure_test_folder(&mut c)?;
+        for i in 0..2 {
+            self.append_test(&mut c, 10 + i)?;
+        }
+        c.logout();
+        let ctx = crate_probe::Ctx {
+            host: &self.a.imap_host,
+            port: self.a.imap_port,
+            user: &self.user,
+            pass: &self.pass,
+            folder: TEST_FOLDER,
+        };
+        let res = crate_probe::run(&ctx, || {
+            let mut b = self.open()?;
+            b.cmd(&format!("SELECT {}", quote(TEST_FOLDER)))?.ok()?;
+            let uids = search_uids(&mut b, "UID SEARCH ALL")?;
+            let u = *uids.last().context("no test messages")?;
+            b.cmd(&format!("UID STORE {u} +FLAGS.SILENT (\\Deleted)"))?.ok()?;
+            b.cmd(&format!("UID EXPUNGE {u}"))?.ok()?;
+            b.logout();
+            Ok(u as u32)
+        });
+        if !self.a.keep {
+            let mut c = self.open()?;
+            c.cmd(&format!("SELECT {}", quote(TEST_FOLDER)))?.ok()?;
+            let left = search_uids(&mut c, "UID SEARCH HEADER X-Relay-Spike \"qresync-\"")?;
+            if !left.is_empty() {
+                let set = uidset(&left);
+                c.cmd(&format!("UID STORE {set} +FLAGS.SILENT (\\Deleted)"))?.ok()?;
+                c.cmd(&format!("UID EXPUNGE {set}"))?.ok()?;
+            }
+            c.logout();
+        }
+        let v = res?;
+        println!("{}", serde_json::to_string_pretty(&v)?);
+        self.set("crate_async_imap", v);
         Ok(())
     }
 
