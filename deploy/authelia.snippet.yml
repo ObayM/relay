@@ -2,7 +2,7 @@
 access_control:
   rules:
     - domain: mail.obayy.dev
-      policy: two_factor
+      policy: one_factor          # two_factor later; the passkey is already enrolled
 
 session:
   cookies:
