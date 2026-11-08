@@ -49,7 +49,8 @@ struct Args {
     imap_port: u16,
     #[arg(long, env = "SMTP_HOST", default_value = "smtp.purelymail.com")]
     smtp_host: String,
-    #[arg(long, default_value_t = 465)]
+    /// 587 = STARTTLS (465 is blocked from the Hetzner box)
+    #[arg(long, default_value_t = 587)]
     smtp_port: u16,
 }
 
@@ -79,7 +80,7 @@ fn main() -> Result<()> {
 
     let all = [
         "caps", "folders", "status", "select", "compress", "connlimit", "qresync", "crate",
-        "idle", "smtp-from", "sync", "cleanup",
+        "idle", "smtp-from", "sync", "cleanup", "verify-sends",
     ];
     let wanted: Vec<&str> = if s.a.only.is_empty() {
         all.to_vec()
@@ -111,6 +112,7 @@ fn main() -> Result<()> {
             }
             "sync" => s.probe_sync(),
             "cleanup" => s.probe_cleanup(),
+            "verify-sends" => s.probe_verify_sends(),
             _ => unreachable!(),
         };
         if let Err(e) = res {
@@ -492,6 +494,33 @@ impl Spike {
         }
         c.logout();
         self.set("search_behaviour", json!({ "messages": all.len(), "matches": searches }));
+        Ok(())
+    }
+
+    /// Finds test messages by fetching the X-Relay-Spike header directly (SEARCH lags on Purelymail).
+    fn probe_verify_sends(&mut self) -> Result<()> {
+        let mut c = self.open()?;
+        let mut out = BTreeMap::new();
+        for f in self.folders.clone().iter().filter(|f| f.selectable) {
+            let r = c.cmd(&format!("EXAMINE {}", quote(&f.name)))?.ok()?;
+            let exists = r.untagged("EXISTS").next().and_then(|l| imap::parse(l).get(1).and_then(Tok::num)).unwrap_or(0);
+            let mut found = vec![];
+            if exists > 0 {
+                c.cmd_stream(b"UID FETCH 1:* (UID BODY.PEEK[HEADER.FIELDS (X-RELAY-SPIKE FROM)])", |l| {
+                    let Some((_, it)) = fetch_items(&l) else { return };
+                    let uid = item(&it, "UID").and_then(Tok::num).unwrap_or(0);
+                    let hdr = it.iter().find(|(k, _)| k.starts_with("BODY[")).map(|(_, v)| v.text()).unwrap_or_default();
+                    if let Some(tok) = hdr.lines().find_map(|l| l.strip_prefix("X-Relay-Spike: ")) {
+                        let from = hdr.lines().find_map(|l| l.strip_prefix("From: ")).unwrap_or("");
+                        found.push(json!({ "uid": uid, "token": tok.trim(), "from": from.trim() }));
+                    }
+                })?;
+            }
+            println!("{:<12} {exists:>3} msgs, test messages: {}", f.name, serde_json::to_string(&found)?);
+            out.insert(f.name.clone(), json!({ "exists": exists, "test_messages": found }));
+        }
+        c.logout();
+        self.set("verify_sends", json!(out));
         Ok(())
     }
 

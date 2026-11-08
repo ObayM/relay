@@ -71,7 +71,7 @@ impl Default for Smtp {
     fn default() -> Self {
         Self {
             host: "smtp.purelymail.com".into(),
-            port: 465,
+            port: 587,
         }
     }
 }

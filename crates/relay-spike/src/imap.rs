@@ -13,6 +13,18 @@ use base64::Engine;
 pub type Tls = rustls::StreamOwned<rustls::ClientConnection, TcpStream>;
 
 pub fn tls_connect(host: &str, port: u16) -> Result<Tls> {
+    tls_wrap(host, tcp_connect(host, port)?)
+}
+
+pub fn tcp_connect(host: &str, port: u16) -> Result<TcpStream> {
+    let addr = (host, port).to_socket_addrs()?.next().context("no address")?;
+    let tcp = TcpStream::connect_timeout(&addr, Duration::from_secs(15))?;
+    tcp.set_read_timeout(Some(Duration::from_secs(180)))?;
+    tcp.set_nodelay(true)?;
+    Ok(tcp)
+}
+
+pub fn tls_wrap(host: &str, tcp: TcpStream) -> Result<Tls> {
     let mut roots = rustls::RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     let config = rustls::ClientConfig::builder_with_provider(Arc::new(
@@ -21,10 +33,6 @@ pub fn tls_connect(host: &str, port: u16) -> Result<Tls> {
     .with_safe_default_protocol_versions()?
     .with_root_certificates(roots)
     .with_no_client_auth();
-    let addr = (host, port).to_socket_addrs()?.next().context("no address")?;
-    let tcp = TcpStream::connect_timeout(&addr, Duration::from_secs(15))?;
-    tcp.set_read_timeout(Some(Duration::from_secs(180)))?;
-    tcp.set_nodelay(true)?;
     let name = rustls::pki_types::ServerName::try_from(host.to_string())?;
     let conn = rustls::ClientConnection::new(Arc::new(config), name)?;
     Ok(rustls::StreamOwned::new(conn, tcp))
