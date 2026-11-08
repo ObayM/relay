@@ -1,19 +1,35 @@
-# Copy to /root/relay/config/hooks.toml. Commands run inside the relayd container.
+# Copy to /root/relay/config/hooks.toml. It's re-read on change; a broken file keeps the last good rules (see the logs).
+#
+# Events: message.received (live mail only, never backfill), message.sent, send_failed, followup_due, snooze_woke.
+# Match fields, all optional and ANDed: folder (path or role), from, to (globs, to also checks Cc), subject (regex),
+# list_id (glob), has_attachment, vip. followup_due and snooze_woke are about a thread and only match on subject.
+#
+# Exec hooks get the event as JSON on stdin and RELAY_URL, RELAY_API_URL, RELAY_TOKEN, RELAY_EVENT and RELAY_HOOK
+# in their environment, so they can call back with curl or `relay` (both are in the image). Nothing else from
+# relayd's environment is passed unless listed in pass_env. Mail content never goes on the command line.
+# Webhooks get the same JSON as the POST body, with X-Relay-Event and, when secret_env is set,
+# X-Relay-Signature: sha256=<hex HMAC of the body>. They retry 3 times on errors and 5xx.
+#
+# Try one: relay hooks test RULE MESSAGE_ID. Recent runs: relay hooks runs.
+
+# Scopes of the token exec hooks get (read, write, send). Default read.
+token_scopes = ["read", "write"]
 
 [[rule]]
 name = "invoices-to-telegram"
 on = ["message.received"]
 [rule.match]
-folder = "INBOX"
+folder = "inbox"
 from = "*@stripe.com"
 subject = "(?i)invoice|receipt"
 [rule.exec]
 cmd = ["/hooks/notify-telegram.sh"]   # argv array, no shell unless you write ["sh","-c","..."]
 timeout_secs = 20
+pass_env = ["TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"]
 
 [[rule]]
 name = "all-mail-to-webhook"
 on = ["message.received", "message.sent"]
 [rule.webhook]
 url = "http://host.docker.internal:5678/webhook/mail"
-secret_env = "HOOK_SECRET_N8N"         # HMAC-SHA256 signature in X-Relay-Signature
+secret_env = "HOOK_SECRET_N8N"

@@ -3,18 +3,20 @@
 use std::{sync::Arc, time::Duration};
 
 use axum::{
-    Extension, Json, Router,
+    Extension, Json,
     extract::{Path, Query, State},
-    routing::{get, post},
 };
 use relay_proto::{Addr, Draft};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
+use utoipa::{IntoParams, ToSchema};
+use utoipa_axum::{router::OpenApiRouter, routes};
 
 use super::{
     ApiResult, AppError, AppState, St,
     auth::Caller,
     compose::{ctx, new_id, state},
+    docs::{BadRequest, Forbidden, NotFound, Unauthorized},
     identities::own_domains,
 };
 use crate::{
@@ -23,8 +25,8 @@ use crate::{
     send::{self, mime::new_msgid},
 };
 
-pub fn routes() -> Router<Arc<AppState>> {
-    Router::new().route("/messages/{id}/unsubscribe", post(unsubscribe)).route("/unsubscribed", get(list))
+pub fn routes() -> OpenApiRouter<Arc<AppState>> {
+    OpenApiRouter::default().routes(routes!(unsubscribe)).routes(routes!(list))
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -87,15 +89,17 @@ pub fn parse(header: &str) -> Links {
     links
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 struct Opts {
     /// The client opened the page itself; just remember it.
     #[serde(default)]
     opened: bool,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, ToSchema)]
 struct Outcome {
+    /// `one-click` and `mailto` were done by the server, `url` was recorded because the client opened the page, `open` means the client should open `url`.
     method: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     url: Option<String>,
@@ -166,6 +170,14 @@ async fn one_click(url: &str) -> anyhow::Result<()> {
     }
 }
 
+/// Unsubscribe from the list a message came from.
+///
+/// Needs the `write` scope, and `send` when the list only offers a mailto link. Tries RFC 8058 one-click first, then mailto, then returns the page URL for the client to open.
+#[utoipa::path(
+    post, path = "/messages/{id}/unsubscribe", tag = "unsubscribe", security(("token" = [])),
+    params(("id" = i64, Path, description = "Message id"), Opts),
+    responses((status = 200, description = "What happened", body = Outcome), BadRequest, Forbidden, NotFound, Unauthorized)
+)]
 async fn unsubscribe(State(st): St, Extension(caller): Extension<Caller>, Path(id): Path<i64>, Query(o): Query<Opts>) -> ApiResult<Json<Outcome>> {
     if !caller.can("write") {
         return Err(AppError::forbidden("token lacks the write scope"));
@@ -239,13 +251,18 @@ async fn unsubscribe(State(st): St, Extension(caller): Extension<Caller>, Path(i
     Err(AppError::bad(post_error.unwrap_or_else(|| "this message has no unsubscribe link".into())))
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, ToSchema)]
 struct Unsubscribed {
     addr: String,
     at: i64,
     method: Option<String>,
 }
 
+/// List the senders that have been unsubscribed from.
+#[utoipa::path(
+    get, path = "/unsubscribed", tag = "unsubscribe", security(("token" = [])),
+    responses((status = 200, description = "Senders already unsubscribed from, newest first", body = Vec<Unsubscribed>), Unauthorized)
+)]
 async fn list(State(st): St) -> ApiResult<Json<Vec<Unsubscribed>>> {
     let v = state(&st, |c| {
         Ok(c.prepare("SELECT addr, at, method FROM unsubscribed ORDER BY at DESC")?

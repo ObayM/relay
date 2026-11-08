@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum HealthStatus {
     Ok,
@@ -8,6 +9,7 @@ pub enum HealthStatus {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct Health {
     pub status: HealthStatus,
     pub version: String,
@@ -17,17 +19,20 @@ pub struct Health {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct ApiError {
     pub error: ErrorBody,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct ErrorBody {
     pub code: String,
     pub message: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct Me {
     pub user: String,
     pub account: String,
@@ -36,12 +41,14 @@ pub struct Me {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct Addr {
     pub name: Option<String>,
     pub addr: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct Folder {
     pub id: i64,
     pub path: String,
@@ -52,6 +59,7 @@ pub struct Folder {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct ThreadFolder {
     pub folder_id: i64,
     pub sort_date: i64,
@@ -60,6 +68,7 @@ pub struct ThreadFolder {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct Thread {
     pub id: i64,
     pub subject: Option<String>,
@@ -93,6 +102,7 @@ pub mod flags {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct MessageHeader {
     pub id: i64,
     pub thread_id: Option<i64>,
@@ -118,6 +128,7 @@ pub struct MessageHeader {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct Part {
     pub section: String,
     pub cid: Option<String>,
@@ -128,6 +139,7 @@ pub struct Part {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct Body {
     pub id: i64,
     pub text: String,
@@ -136,18 +148,21 @@ pub struct Body {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct ThreadPage {
     pub threads: Vec<Thread>,
     pub next_cursor: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct ThreadDetail {
     pub thread: Thread,
     pub messages: Vec<MessageHeader>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct MessageDetail {
     pub header: MessageHeader,
     /// None while the body hasn't been downloaded yet; it's queued with priority.
@@ -156,6 +171,7 @@ pub struct MessageDetail {
 
 /// One changed entity with its current state. `data: None` means it was deleted.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Change {
     Folder { id: i64, data: Option<Folder> },
@@ -165,6 +181,7 @@ pub enum Change {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct Changes {
     pub from: i64,
     pub to: i64,
@@ -176,6 +193,7 @@ pub struct Changes {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct Snapshot {
     /// Change log position when this page was read. Catch up from the first page's cursor after the last page.
     pub cursor: i64,
@@ -187,6 +205,7 @@ pub struct Snapshot {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct ActionArgs {
     pub folder_id: Option<i64>,
     /// Snooze: wake time, unix ms.
@@ -198,6 +217,7 @@ pub struct ActionArgs {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct ActionRequest {
     pub op_id: String,
     /// archive | trash | delete_forever | spam | not_spam | move | star | unstar | read | unread
@@ -213,6 +233,7 @@ pub struct ActionRequest {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct ActionAccepted {
     pub op_id: String,
     /// The op's effects are in the change log up to here; drop optimistic state once the cursor reaches it.
@@ -220,6 +241,7 @@ pub struct ActionAccepted {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct Contact {
     pub addr: String,
     pub name: Option<String>,
@@ -227,6 +249,7 @@ pub struct Contact {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct Identity {
     pub id: i64,
     pub addr: String,
@@ -237,6 +260,7 @@ pub struct Identity {
 
 /// An attachment on a draft: an upload, or a part of an existing message (forwards re-attach originals server-side).
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct DraftAttachment {
     #[serde(default)]
     pub upload_id: Option<String>,
@@ -253,6 +277,7 @@ pub struct DraftAttachment {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct Draft {
     /// Client-generated UUID.
     pub id: String,
@@ -279,6 +304,7 @@ pub struct Draft {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct Upload {
     pub id: String,
     pub filename: String,
@@ -287,6 +313,7 @@ pub struct Upload {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct SendRequest {
     pub draft: Draft,
     /// Unix ms. None means now + the server's undo window.
@@ -298,6 +325,7 @@ pub struct SendRequest {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct OutboxItem {
     pub id: String,
     pub draft: Draft,
@@ -314,6 +342,7 @@ pub struct OutboxItem {
 
 /// `GET /api/v1/search?q=&limit=` (limit default 50, max 200). Operators are in PLAN 7.18.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct SearchHit {
     pub thread_id: i64,
     /// The best matching message in the thread.
@@ -326,6 +355,7 @@ pub struct SearchHit {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct SearchResults {
     /// Best first: relevance blended with recency, or newest first when the query has no words.
     pub hits: Vec<SearchHit>,
@@ -337,6 +367,7 @@ pub struct SearchResults {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum ClientMsg {
     Hello {
@@ -354,6 +385,7 @@ pub enum ClientMsg {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum ServerMsg {
     Changes(Changes),

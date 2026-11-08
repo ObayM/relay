@@ -1,17 +1,25 @@
 use std::sync::Arc;
 
 use axum::{
-    Extension, Json, Router,
+    Extension, Json,
     extract::{DefaultBodyLimit, Multipart, Path, State},
     http::StatusCode,
     response::Response,
-    routing::{get, post, put},
 };
 use relay_proto::{Addr, Draft, DraftAttachment, OutboxItem, SendRequest, Upload};
 use rusqlite::{Connection, OptionalExtension, params};
+use serde::Deserialize;
 use tokio::io::AsyncWriteExt;
+use utoipa::ToSchema;
+use utoipa_axum::{router::{OpenApiRouter, UtoipaMethodRouterExt}, routes};
 
-use super::{ApiResult, AppError, AppState, St, auth::Caller, disposition, file_response, rows};
+use super::{
+    ApiResult, AppError, AppState, St,
+    auth::Caller,
+    disposition,
+    docs::{BadRequest, Binary, Conflict, Forbidden, NotFound, Unauthorized, UploadForm},
+    file_response, rows,
+};
 use crate::{
     db::{now_ms, random_bytes},
     send::{self, mime::new_msgid},
@@ -19,19 +27,19 @@ use crate::{
 
 const MAX_UPLOAD: usize = 50 * 1024 * 1024;
 
-pub fn routes() -> Router<Arc<AppState>> {
-    Router::new()
-        .route("/drafts", get(list_drafts))
-        .route("/drafts/{id}", get(get_draft).put(put_draft).delete(delete_draft))
-        .route("/drafts/{id}/close", post(close_draft))
-        .route("/messages/{id}/draft", get(message_draft))
-        .route("/uploads", post(upload).layer(DefaultBodyLimit::max(MAX_UPLOAD + 64 * 1024)))
-        .route("/uploads/{id}", get(get_upload))
-        .route("/send", post(send_draft))
-        .route("/outbox", get(outbox))
-        .route("/outbox/{id}", put(reschedule))
-        .route("/outbox/{id}/cancel", post(cancel))
-        .route("/outbox/{id}/send-now", post(send_now))
+pub fn routes() -> OpenApiRouter<Arc<AppState>> {
+    OpenApiRouter::default()
+        .routes(routes!(list_drafts))
+        .routes(routes!(get_draft, put_draft, delete_draft))
+        .routes(routes!(close_draft))
+        .routes(routes!(message_draft))
+        .routes(routes!(upload).layer(DefaultBodyLimit::max(MAX_UPLOAD + 64 * 1024)))
+        .routes(routes!(get_upload))
+        .routes(routes!(send_draft))
+        .routes(routes!(outbox))
+        .routes(routes!(reschedule))
+        .routes(routes!(cancel))
+        .routes(routes!(send_now))
 }
 
 pub(super) fn ctx(st: &AppState) -> send::Ctx {
@@ -95,6 +103,11 @@ fn save_draft(c: &Connection, d: &mut Draft, mirrored: bool, imap_uid: Option<i6
     Ok(())
 }
 
+/// List drafts.
+#[utoipa::path(
+    get, path = "/drafts", tag = "compose", security(("token" = [])),
+    responses((status = 200, description = "All drafts, most recently edited first", body = Vec<Draft>), Unauthorized)
+)]
 async fn list_drafts(State(st): St) -> ApiResult<Json<Vec<Draft>>> {
     let v = state(&st, |c| {
         let mut q = c.prepare("SELECT draft_json, updated_at FROM drafts WHERE draft_json IS NOT NULL ORDER BY updated_at DESC")?;
@@ -105,10 +118,25 @@ async fn list_drafts(State(st): St) -> ApiResult<Json<Vec<Draft>>> {
     Ok(Json(v))
 }
 
+/// Get a draft.
+#[utoipa::path(
+    get, path = "/drafts/{id}", tag = "compose", security(("token" = [])),
+    params(("id" = String, Path, description = "Draft id")),
+    responses((status = 200, description = "The draft", body = Draft), NotFound, Unauthorized)
+)]
 async fn get_draft(State(st): St, Path(id): Path<String>) -> ApiResult<Json<Draft>> {
     state(&st, move |c| load_draft(c, &id)).await?.map(Json).ok_or_else(AppError::not_found)
 }
 
+/// Create or replace a draft. The client picks the id.
+///
+/// Needs the `write` scope. Fails with 409 once the draft has been sent.
+#[utoipa::path(
+    put, path = "/drafts/{id}", tag = "compose", security(("token" = [])),
+    params(("id" = String, Path, description = "Draft id, the same as `id` in the body")),
+    request_body = Draft,
+    responses((status = 200, description = "The saved draft", body = Draft), BadRequest, Forbidden, Conflict, Unauthorized)
+)]
 async fn put_draft(
     State(st): St,
     Extension(caller): Extension<Caller>,
@@ -134,6 +162,14 @@ async fn put_draft(
     .await?
 }
 
+/// Delete a draft, including its copy in the Drafts folder.
+///
+/// Needs the `write` scope.
+#[utoipa::path(
+    delete, path = "/drafts/{id}", tag = "compose", security(("token" = [])),
+    params(("id" = String, Path, description = "Draft id")),
+    responses((status = 204, description = "Deleted"), Forbidden, Unauthorized)
+)]
 async fn delete_draft(State(st): St, Extension(caller): Extension<Caller>, Path(id): Path<String>) -> ApiResult<StatusCode> {
     need(&caller, "write")?;
     let cx = ctx(&st);
@@ -141,6 +177,14 @@ async fn delete_draft(State(st): St, Extension(caller): Extension<Caller>, Path(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// Tell the server a draft was closed in the editor so it can be mirrored to IMAP.
+///
+/// Needs the `write` scope.
+#[utoipa::path(
+    post, path = "/drafts/{id}/close", tag = "compose", security(("token" = [])),
+    params(("id" = String, Path, description = "Draft id")),
+    responses((status = 204, description = "Noted"), Forbidden, Unauthorized)
+)]
 async fn close_draft(State(st): St, Extension(caller): Extension<Caller>, Path(id): Path<String>) -> ApiResult<StatusCode> {
     need(&caller, "write")?;
     state(&st, move |c| Ok(c.execute("UPDATE drafts SET close_requested = 1 WHERE id = ?", [id])?)).await?;
@@ -153,6 +197,16 @@ fn escape(s: &str) -> String {
 
 /// Opens a message as a draft. For a message in Drafts this is our own draft if we mirrored it, otherwise
 /// a new draft row that takes over its IMAP copy so the next mirror replaces it.
+#[utoipa::path(
+    get, path = "/messages/{id}/draft", tag = "compose", security(("token" = [])),
+    summary = "Open a message as a draft",
+    params(("id" = i64, Path, description = "Message id")),
+    responses(
+        (status = 200, description = "The draft", body = Draft),
+        Forbidden, NotFound, Unauthorized,
+        (status = 503, description = "The body is not downloaded yet (code `body_pending`); try again", body = relay_proto::ApiError)
+    )
+)]
 async fn message_draft(State(st): St, Extension(caller): Extension<Caller>, Path(mid): Path<i64>) -> ApiResult<Json<Draft>> {
     need(&caller, "write")?;
     let found = super::mail(&st, move |c| {
@@ -241,6 +295,18 @@ fn clean_filename(n: Option<&str>) -> String {
     if s.is_empty() || s == "." || s == ".." { "file".into() } else { s.into() }
 }
 
+/// Upload an attachment as multipart form data (field `file`, up to 50 MB).
+///
+/// Needs the `write` scope.
+#[utoipa::path(
+    post, path = "/uploads", tag = "compose", security(("token" = [])),
+    request_body(content = UploadForm, content_type = "multipart/form-data"),
+    responses(
+        (status = 200, description = "The stored file; reference its `id` from a draft attachment", body = Upload),
+        BadRequest, Forbidden, Unauthorized,
+        (status = 413, description = "Larger than 50 MB", body = relay_proto::ApiError)
+    )
+)]
 async fn upload(State(st): St, Extension(caller): Extension<Caller>, mut mp: Multipart) -> ApiResult<Json<Upload>> {
     need(&caller, "write")?;
     let dir = send::uploads_dir(&st.cfg);
@@ -287,6 +353,15 @@ async fn upload(State(st): St, Extension(caller): Extension<Caller>, mut mp: Mul
     Err(AppError::bad("expected a multipart field named file"))
 }
 
+/// Download a file that was uploaded earlier.
+#[utoipa::path(
+    get, path = "/uploads/{id}", tag = "compose", security(("token" = [])),
+    params(("id" = String, Path, description = "Upload id")),
+    responses(
+        (status = 200, description = "The file with its stored content type", body = Binary, content_type = "application/octet-stream"),
+        NotFound, Unauthorized
+    )
+)]
 async fn get_upload(State(st): St, Path(id): Path<String>) -> ApiResult<Response> {
     if !valid_id(&id) {
         return Err(AppError::not_found());
@@ -329,6 +404,17 @@ fn validate(st: &AppState, d: &Draft) -> ApiResult<()> {
     Ok(())
 }
 
+/// Queue a draft for sending.
+///
+/// Needs the `send` scope. Without `send_at` it waits out the server's undo window. Fails with 409 if the draft is already queued or sent.
+#[utoipa::path(
+    post, path = "/send", tag = "compose", security(("token" = [])),
+    request_body = SendRequest,
+    responses(
+        (status = 202, description = "Queued; it goes out after the undo window or at `send_at`", body = OutboxItem),
+        BadRequest, Forbidden, Conflict, Unauthorized
+    )
+)]
 async fn send_draft(State(st): St, Extension(caller): Extension<Caller>, Json(req): Json<SendRequest>) -> ApiResult<(StatusCode, Json<OutboxItem>)> {
     need(&caller, "send")?;
     validate(&st, &req.draft)?;
@@ -366,6 +452,11 @@ async fn send_draft(State(st): St, Extension(caller): Extension<Caller>, Json(re
     Ok((StatusCode::ACCEPTED, Json(item)))
 }
 
+/// List the outbox.
+#[utoipa::path(
+    get, path = "/outbox", tag = "outbox", security(("token" = [])),
+    responses((status = 200, description = "Queued, sending and failed items, plus anything from the last day", body = Vec<OutboxItem>), Unauthorized)
+)]
 async fn outbox(State(st): St) -> ApiResult<Json<Vec<OutboxItem>>> {
     let day_ago = now_ms() - 86_400_000;
     let v = state(&st, move |c| {
@@ -381,6 +472,14 @@ async fn outbox(State(st): St) -> ApiResult<Json<Vec<OutboxItem>>> {
     Ok(Json(v))
 }
 
+/// Cancel a queued or failed send.
+///
+/// Needs the `send` scope. Fails with 409 once it is sending or sent.
+#[utoipa::path(
+    post, path = "/outbox/{id}/cancel", tag = "outbox", security(("token" = [])),
+    params(("id" = String, Path, description = "Outbox item id")),
+    responses((status = 200, description = "The cancelled item", body = OutboxItem), Forbidden, NotFound, Conflict, Unauthorized)
+)]
 async fn cancel(State(st): St, Extension(caller): Extension<Caller>, Path(id): Path<String>) -> ApiResult<Json<OutboxItem>> {
     need(&caller, "send")?;
     let oid = id.clone();
@@ -398,15 +497,33 @@ async fn cancel(State(st): St, Extension(caller): Extension<Caller>, Path(id): P
     Ok(Json(item))
 }
 
-#[derive(serde::Deserialize)]
+#[derive(Deserialize, ToSchema)]
 struct Reschedule {
+    /// Unix ms. Times in the past mean now.
     send_at: i64,
 }
 
+/// Change when a queued or failed send goes out.
+///
+/// Needs the `send` scope. A failed item starts its retries over.
+#[utoipa::path(
+    put, path = "/outbox/{id}", tag = "outbox", security(("token" = [])),
+    params(("id" = String, Path, description = "Outbox item id")),
+    request_body = Reschedule,
+    responses((status = 200, description = "The updated item", body = OutboxItem), Forbidden, NotFound, Conflict, Unauthorized)
+)]
 async fn reschedule(State(st): St, Extension(caller): Extension<Caller>, Path(id): Path<String>, Json(req): Json<Reschedule>) -> ApiResult<Json<OutboxItem>> {
     requeue(&st, &caller, id, req.send_at.max(now_ms())).await
 }
 
+/// Skip the undo window or the schedule and send as soon as possible.
+///
+/// Needs the `send` scope.
+#[utoipa::path(
+    post, path = "/outbox/{id}/send-now", tag = "outbox", security(("token" = [])),
+    params(("id" = String, Path, description = "Outbox item id")),
+    responses((status = 200, description = "The updated item", body = OutboxItem), Forbidden, NotFound, Conflict, Unauthorized)
+)]
 async fn send_now(State(st): St, Extension(caller): Extension<Caller>, Path(id): Path<String>) -> ApiResult<Json<OutboxItem>> {
     requeue(&st, &caller, id, now_ms()).await
 }

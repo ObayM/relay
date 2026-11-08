@@ -331,6 +331,7 @@ pub fn check_followups(db: &Db, now: i64) -> Result<usize> {
         state.execute("UPDATE followups SET status = ? WHERE sent_msgid = ?", params![s, m])?;
     }
     for n in notes {
+        crate::hooks::thread_event("followup_due", n["thread_id"].as_i64().unwrap_or_default(), n["subject"].as_str().map(str::to_string));
         crate::push::notify(n, "normal");
     }
     Ok(fired)
@@ -419,7 +420,13 @@ pub fn wake_snoozes(db: &Db, now: i64) -> Result<usize> {
             args: relay_proto::ActionArgs { wake: true, ..Default::default() },
         };
         match apply(db, &req) {
-            Ok((applied, _)) => n += applied as usize,
+            Ok((applied, _)) => {
+                n += applied as usize;
+                if applied && key.is_some() {
+                    let subject: Option<String> = db.mail().query_row("SELECT subject FROM threads WHERE id = ?", [t], |r| r.get(0)).optional()?.flatten();
+                    crate::hooks::thread_event("snooze_woke", t, subject);
+                }
+            }
             // Nothing left in Snoozed (moved away by hand): just forget the snooze.
             Err(Rejected::NotFound(_)) => {
                 let conn = db.mail();

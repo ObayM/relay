@@ -2,6 +2,7 @@ mod api;
 mod config;
 mod contacts;
 mod db;
+mod hooks;
 mod imap;
 mod mime;
 mod ops;
@@ -48,6 +49,7 @@ async fn main() -> anyhow::Result<()> {
     push::init(db.clone(), &cfg.account.user)?;
     tokio::spawn(contacts::rebuild_loop(db.clone()));
     tokio::spawn(push::mail_loop(db.clone(), cfg.push.vip_auto));
+    tokio::spawn(hooks::mail_loop(hooks::init(db.clone(), &cfg, engine.jobs.clone())));
     send::start(send::Ctx { db: db.clone(), cfg: cfg.clone(), engine: engine.clone(), proxy_key: proxy_key.clone() });
     let images = proxy::ImageCache::new(cfg.storage.data_dir.join("images"), cfg.storage.image_cache_mb * 1024 * 1024)?;
     let state = Arc::new(api::AppState {

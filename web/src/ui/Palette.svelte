@@ -31,6 +31,7 @@
     onMode,
     onIdentities,
     onTokens,
+    onHooks,
     onClose,
   }: {
     ctx: Ctx
@@ -41,6 +42,7 @@
     onMode: (m: ReaderMode) => void
     onIdentities: () => void
     onTokens: () => void
+    onHooks: () => void
     onClose: () => void
   } = $props()
 
@@ -81,6 +83,7 @@
     }
     out.push({ id: 'set:identities', title: 'Identities and signatures', section: 'Settings', keywords: 'from address alias signature catch-all' })
     out.push({ id: 'set:tokens', title: 'API tokens', section: 'Settings', keywords: 'developer cli agent api key' })
+    out.push({ id: 'set:hooks', title: 'Hooks and recent runs', section: 'Settings', keywords: 'developer automation webhook exec script log' })
     out.push({ id: 'set:sidebar', title: ctx.sidebarOpen ? 'Hide sidebar' : 'Show sidebar', section: 'Settings', hint: '[', keywords: 'folders' })
     if (!ctx.narrow) {
       for (const [m, label] of MODES) {
@@ -147,6 +150,7 @@
     } else if (a === 'push') void (b === 'on' ? enablePush() : b === 'off' ? disablePush() : testPush())
     else if (a === 'identities') onIdentities()
     else if (a === 'tokens') onTokens()
+    else if (a === 'hooks') onHooks()
     else if (a === 'sidebar') onSidebar()
     else if (a === 'mode') onMode(b as ReaderMode)
   }

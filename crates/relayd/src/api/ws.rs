@@ -15,7 +15,7 @@ use axum::{
 use relay_proto::{Change, ClientMsg, ServerMsg};
 use tokio::sync::broadcast::error::RecvError;
 
-use super::{AppError, AppState, rows};
+use super::{AppError, AppState, docs::Unauthorized, rows};
 use crate::imap::Job;
 
 const PAGE: usize = 1000;
@@ -27,6 +27,17 @@ fn same_origin(st: &AppState, h: &HeaderMap) -> bool {
     origin == st.cfg.server.public_url.trim_end_matches('/') || origin.split_once("://").map(|o| o.1) == host
 }
 
+/// Live updates over a WebSocket.
+///
+/// Send `ClientMsg` JSON text frames and receive `ServerMsg` frames (both are in the schemas). The `Origin` header, if present, has to match the server.
+#[utoipa::path(
+    get, path = "/ws", tag = "sync", security(("token" = [])),
+    responses(
+        (status = 101, description = "Switching protocols to WebSocket"),
+        (status = 403, description = "Cross-origin handshake", body = relay_proto::ApiError),
+        Unauthorized
+    )
+)]
 pub async fn handler(State(st): State<Arc<AppState>>, headers: HeaderMap, ws: WebSocketUpgrade) -> Response {
     if !same_origin(&st, &headers) {
         return AppError::forbidden("cross-origin websocket").into_response();

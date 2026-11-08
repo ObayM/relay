@@ -1,5 +1,7 @@
 pub mod auth;
 mod compose;
+mod docs;
+mod hooks;
 mod identities;
 mod push;
 mod tokens;
@@ -19,12 +21,18 @@ use axum::{
     http::{HeaderMap, HeaderValue, StatusCode, header},
     middleware,
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::get,
 };
-use relay_proto::{ActionAccepted, ActionRequest, Changes, Folder, Me, MessageDetail, Snapshot, ThreadDetail, ThreadPage};
+use relay_proto::{
+    ActionAccepted, ActionRequest, Changes, Folder, Me, MessageDetail, SearchResults, Snapshot, ThreadDetail, ThreadPage,
+};
 use rusqlite::OptionalExtension;
 use serde::Deserialize;
 use tokio::sync::oneshot;
+use utoipa::{IntoParams, OpenApi};
+use utoipa_axum::{router::OpenApiRouter, routes};
+
+use docs::{Binary, BadRequest, Forbidden, NotFound, Unauthorized, Unavailable};
 
 use crate::{
     config::Config,
@@ -86,30 +94,37 @@ impl From<tokio::task::JoinError> for AppError {
 
 type ApiResult<T> = Result<T, AppError>;
 
-pub fn router(st: Arc<AppState>) -> Router {
-    let api = Router::new()
-        .route("/me", get(me))
-        .route("/folders", get(folders))
-        .route("/threads", get(threads))
-        .route("/threads/{id}", get(thread))
-        .route("/messages/{id}", get(message))
-        .route("/messages/{id}/raw", get(raw))
-        .route("/messages/{id}/parts/{section}", get(part))
-        .route("/actions", post(actions))
-        .route("/sync/snapshot", get(snapshot))
-        .route("/sync/changes", get(changes))
-        .route("/search", get(search))
-        .route("/contacts", get(contacts))
-        .route("/ws", get(ws::handler))
+fn api() -> OpenApiRouter<Arc<AppState>> {
+    OpenApiRouter::with_openapi(docs::ApiDoc::openapi())
+        .routes(routes!(me))
+        .routes(routes!(folders))
+        .routes(routes!(threads))
+        .routes(routes!(thread))
+        .routes(routes!(message))
+        .routes(routes!(raw))
+        .routes(routes!(part))
+        .routes(routes!(actions))
+        .routes(routes!(snapshot))
+        .routes(routes!(changes))
+        .routes(routes!(cursor))
+        .routes(routes!(search))
+        .routes(routes!(contacts))
+        .routes(routes!(ws::handler))
         .merge(compose::routes())
         .merge(push::routes())
         .merge(identities::routes())
         .merge(unsubscribe::routes())
         .merge(tokens::routes())
-        .fallback(|| async { AppError::not_found() });
+        .merge(hooks::routes())
+        .fallback(|| async { AppError::not_found() })
+}
+
+pub fn router(st: Arc<AppState>) -> Router {
+    let (api, spec) = api().split_for_parts();
     Router::new()
         .nest("/api/v1", api)
         .route("/proxy/img/{sig}/{url}", get(image))
+        .merge(docs::routes(&spec))
         .layer(middleware::from_fn_with_state(st.clone(), auth::require))
         .with_state(st)
 }
@@ -120,6 +135,11 @@ async fn mail<T: Send + 'static>(st: &Arc<AppState>, f: impl FnOnce(&rusqlite::C
     Ok(tokio::task::spawn_blocking(move || f(&db.mail())).await??)
 }
 
+/// Who is calling, which account they see and what scopes they have.
+#[utoipa::path(
+    get, path = "/me", tag = "tokens", security(("token" = [])),
+    responses((status = 200, description = "The caller", body = Me), Unauthorized)
+)]
 async fn me(State(st): St, Extension(caller): Extension<auth::Caller>) -> Json<Me> {
     Json(Me {
         user: st.cfg.server.owner.clone(),
@@ -129,14 +149,23 @@ async fn me(State(st): St, Extension(caller): Extension<auth::Caller>) -> Json<M
     })
 }
 
+/// List folders.
+#[utoipa::path(
+    get, path = "/folders", tag = "mail", security(("token" = [])),
+    responses((status = 200, description = "All folders with message and unread counts", body = Vec<Folder>), Unauthorized)
+)]
 async fn folders(State(st): St) -> ApiResult<Json<Vec<Folder>>> {
     Ok(Json(mail(&st, |c| rows::folders(c)).await?))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 struct ThreadsQuery {
+    /// Folder id, from `/folders`.
     folder: i64,
+    /// `next_cursor` from the previous page.
     cursor: Option<String>,
+    /// Page size, default 100, at most 500.
     limit: Option<usize>,
 }
 
@@ -148,6 +177,11 @@ fn parse_cursor(s: Option<&str>) -> ApiResult<Option<(i64, i64)>> {
     .transpose()
 }
 
+/// List the threads in a folder, newest first, one page at a time.
+#[utoipa::path(
+    get, path = "/threads", tag = "mail", security(("token" = [])), params(ThreadsQuery),
+    responses((status = 200, description = "One page of threads, newest first", body = ThreadPage), BadRequest, Unauthorized)
+)]
 async fn threads(State(st): St, Query(q): Query<ThreadsQuery>) -> ApiResult<Json<ThreadPage>> {
     let cursor = parse_cursor(q.cursor.as_deref())?;
     let limit = q.limit.unwrap_or(100).clamp(1, 500);
@@ -155,12 +189,26 @@ async fn threads(State(st): St, Query(q): Query<ThreadsQuery>) -> ApiResult<Json
     Ok(Json(ThreadPage { threads, next_cursor: next.map(|(d, id)| format!("{d}:{id}")) }))
 }
 
+/// Get a thread with the headers of all its messages.
+#[utoipa::path(
+    get, path = "/threads/{id}", tag = "mail", security(("token" = [])),
+    params(("id" = i64, Path, description = "Thread id")),
+    responses((status = 200, description = "The thread and its message headers", body = ThreadDetail), NotFound, Unauthorized)
+)]
 async fn thread(State(st): St, Path(id): Path<i64>) -> ApiResult<Json<ThreadDetail>> {
     let found = mail(&st, move |c| Ok(rows::thread(c, id)?.map(|t| (t, rows::thread_messages(c, id))))).await?;
     let (thread, messages) = found.ok_or_else(AppError::not_found)?;
     Ok(Json(ThreadDetail { thread, messages: messages? }))
 }
 
+/// Get one message.
+///
+/// `body` is null until the body has been downloaded from the mail server. Asking for it queues the download, so retry shortly.
+#[utoipa::path(
+    get, path = "/messages/{id}", tag = "mail", security(("token" = [])),
+    params(("id" = i64, Path, description = "Message id")),
+    responses((status = 200, description = "Header and body", body = MessageDetail), NotFound, Unauthorized)
+)]
 async fn message(State(st): St, Path(id): Path<i64>) -> ApiResult<Json<MessageDetail>> {
     let (header, body, state) = mail(&st, move |c| {
         let state: Option<i64> =
@@ -216,11 +264,34 @@ fn file_response(data: Vec<u8>, mime: &str, disp: HeaderValue) -> Response {
     (h, Body::from(data)).into_response()
 }
 
+/// Download the original RFC 822 source of a message.
+#[utoipa::path(
+    get, path = "/messages/{id}/raw", tag = "mail", security(("token" = [])),
+    params(("id" = i64, Path, description = "Message id")),
+    responses(
+        (status = 200, description = "The original message as an .eml file", body = Binary, content_type = "message/rfc822"),
+        NotFound, Unauthorized, Unavailable
+    )
+)]
 async fn raw(State(st): St, Path(id): Path<i64>) -> ApiResult<Response> {
     let data = fetch(&st, id, None).await?;
     Ok(file_response(data, "message/rfc822", disposition("attachment", &format!("message-{id}.eml"))))
 }
 
+/// Download one attachment or body part of a message.
+///
+/// HTML is served as plain text and anything odd as `application/octet-stream`, never as something a browser would render.
+#[utoipa::path(
+    get, path = "/messages/{id}/parts/{section}", tag = "mail", security(("token" = [])),
+    params(
+        ("id" = i64, Path, description = "Message id"),
+        ("section" = String, Path, description = "IMAP section number from the message's parts, like `2` or `1.2`")
+    ),
+    responses(
+        (status = 200, description = "The decoded attachment or body part, with its own content type", body = Binary, content_type = "application/octet-stream"),
+        BadRequest, NotFound, Unauthorized, Unavailable
+    )
+)]
 async fn part(State(st): St, Path((id, section)): Path<(i64, String)>) -> ApiResult<Response> {
     // The section goes into an IMAP command, so only digits and dots.
     let valid = !section.is_empty() && section.split('.').all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
@@ -257,6 +328,14 @@ async fn part(State(st): St, Path((id, section)): Path<(i64, String)>) -> ApiRes
     Ok(file_response(data, &mime, disposition(if inline { "inline" } else { "attachment" }, &name)))
 }
 
+/// Apply an action (archive, trash, star, read, move, snooze and so on) to threads or messages.
+///
+/// Needs the `write` scope. Repeating an `op_id` is safe.
+#[utoipa::path(
+    post, path = "/actions", tag = "actions", security(("token" = [])),
+    request_body = ActionRequest,
+    responses((status = 202, description = "Accepted and applied locally; the mail server is updated in the background", body = ActionAccepted), BadRequest, Forbidden, NotFound, Unauthorized)
+)]
 async fn actions(
     State(st): St,
     Extension(caller): Extension<auth::Caller>,
@@ -277,12 +356,20 @@ async fn actions(
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 struct SearchQuery {
+    /// Search text with optional operators.
     q: String,
+    /// Default 50, at most 200.
     limit: Option<usize>,
 }
 
+/// Search mail. The query supports operators like `from:`, `in:` and `before:`.
+#[utoipa::path(
+    get, path = "/search", tag = "mail", security(("token" = [])), params(SearchQuery),
+    responses((status = 200, description = "Matching threads, best first", body = SearchResults), Unauthorized)
+)]
 async fn search(State(st): St, Query(q): Query<SearchQuery>) -> ApiResult<Json<relay_proto::SearchResults>> {
     let started = std::time::Instant::now();
     let limit = q.limit.unwrap_or(50).clamp(1, 200);
@@ -292,13 +379,22 @@ async fn search(State(st): St, Query(q): Query<SearchQuery>) -> ApiResult<Json<r
     Ok(Json(r))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 struct SnapshotQuery {
+    /// `next_page` from the previous page; leave out for the first.
     page: Option<String>,
 }
 
 const SNAPSHOT_PAGE: usize = 2000;
 
+/// Download the whole mailbox state, page by page.
+///
+/// Folders come with the first page only. After the last page, catch up with `/sync/changes` from the first page's `cursor`.
+#[utoipa::path(
+    get, path = "/sync/snapshot", tag = "sync", security(("token" = [])), params(SnapshotQuery),
+    responses((status = 200, description = "One page of the full mailbox state", body = Snapshot), BadRequest, Unauthorized)
+)]
 async fn snapshot(State(st): St, Query(q): Query<SnapshotQuery>) -> ApiResult<Json<Snapshot>> {
     let after = parse_cursor(q.page.as_deref())?;
     let first = after.is_none();
@@ -313,18 +409,44 @@ async fn snapshot(State(st): St, Query(q): Query<SnapshotQuery>) -> ApiResult<Js
     Ok(Json(snap))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 struct ChangesQuery {
+    /// Change log position to catch up from.
     cursor: i64,
+    /// Default 1000, at most 5000.
     limit: Option<usize>,
 }
 
+/// Get everything that changed since a cursor.
+#[utoipa::path(
+    get, path = "/sync/changes", tag = "sync", security(("token" = [])), params(ChangesQuery),
+    responses(
+        (status = 200, description = "Changes after the cursor", body = Changes),
+        (status = 409, description = "The cursor is ahead of the change log; take a new snapshot", body = relay_proto::ApiError),
+        Unauthorized
+    )
+)]
 async fn changes(State(st): St, Query(q): Query<ChangesQuery>) -> ApiResult<Json<Changes>> {
     let limit = q.limit.unwrap_or(1000).clamp(1, 5000);
     match mail(&st, move |c| rows::changes_since(c, q.cursor, limit)).await? {
         rows::Since::Changes(ch) => Ok(Json(ch)),
         rows::Since::Reset => Err(AppError(StatusCode::CONFLICT, "reset", "cursor is ahead of the log, take a new snapshot".into())),
     }
+}
+
+#[derive(serde::Serialize, utoipa::ToSchema)]
+struct Cursor {
+    cursor: i64,
+}
+
+/// The current end of the change log, to follow `/sync/changes` from now on without a snapshot.
+#[utoipa::path(
+    get, path = "/sync/cursor", tag = "sync", security(("token" = [])),
+    responses((status = 200, description = "The latest change sequence number", body = Cursor), Unauthorized)
+)]
+async fn cursor(State(st): St) -> ApiResult<Json<Cursor>> {
+    Ok(Json(Cursor { cursor: mail(&st, |c| crate::db::max_seq(c)).await? }))
 }
 
 async fn image(State(st): St, Path((sig, url)): Path<(String, String)>) -> ApiResult<Response> {
@@ -350,14 +472,45 @@ async fn image(State(st): St, Path((sig, url)): Path<(String, String)>) -> ApiRe
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 struct ContactsQuery {
+    /// Matches names and addresses; empty lists the top contacts.
     q: Option<String>,
+    /// Default 20, at most 1000.
     limit: Option<usize>,
 }
 
+/// Look up contacts for address autocomplete.
+#[utoipa::path(
+    get, path = "/contacts", tag = "contacts", security(("token" = [])), params(ContactsQuery),
+    responses((status = 200, description = "Matching contacts, best first", body = Vec<relay_proto::Contact>), Unauthorized)
+)]
 async fn contacts(State(st): St, Query(q): Query<ContactsQuery>) -> ApiResult<Json<Vec<relay_proto::Contact>>> {
     let limit = q.limit.unwrap_or(20).clamp(1, 1000);
     let text = q.q.unwrap_or_default();
     Ok(Json(mail(&st, move |c| crate::contacts::search(c, &text, limit, crate::db::now_ms())).await?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spec_lists_every_route_behind_auth() {
+        let spec = serde_json::to_value(api().get_openapi()).unwrap();
+        assert!(spec["openapi"].as_str().unwrap().starts_with("3.1"));
+        let paths = spec["paths"].as_object().unwrap();
+        for p in ["/threads/{id}", "/actions", "/send", "/tokens", "/ws", "/messages/{id}/raw"] {
+            assert!(paths.contains_key(p), "missing {p}");
+        }
+        assert!(!paths.keys().any(|p| p.starts_with("/proxy") || p.starts_with("/api")));
+        for (path, item) in paths {
+            let ops: Vec<_> = item.as_object().unwrap().values().collect();
+            assert!(!ops.is_empty(), "{path} has no operations");
+            for op in ops {
+                assert!(op["security"].as_array().is_some_and(|s| !s.is_empty()), "{path} has an operation without security");
+            }
+        }
+    }
 }

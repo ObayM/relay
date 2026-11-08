@@ -1,27 +1,29 @@
 use std::sync::Arc;
 
 use axum::{
-    Extension, Json, Router,
+    Extension, Json,
     extract::{Path, State},
-    routing::{get, put},
 };
 use relay_proto::Identity;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+use utoipa_axum::{router::OpenApiRouter, routes};
 
 use super::{
     ApiResult, AppError, AppState, St,
     auth::Caller,
     compose::{state, valid_addr},
+    docs::{BadRequest, Conflict, Forbidden, NotFound, Unauthorized},
 };
 
 const MAX_SIGNATURE: usize = 20_000;
 
-pub fn routes() -> Router<Arc<AppState>> {
-    Router::new()
-        .route("/identities", get(list).post(create))
-        .route("/identities/{id}", put(update).delete(remove))
-        .route("/settings", get(get_settings).put(put_settings))
+pub fn routes() -> OpenApiRouter<Arc<AppState>> {
+    OpenApiRouter::default()
+        .routes(routes!(list, create))
+        .routes(routes!(update, remove))
+        .routes(routes!(get_settings, put_settings))
 }
 
 /// The account's domain plus every identity's, lowercased. A From on any of them is allowed (catch-all).
@@ -57,11 +59,17 @@ fn all(c: &Connection) -> anyhow::Result<Vec<Identity>> {
     Ok(v)
 }
 
+/// List sender identities.
+#[utoipa::path(
+    get, path = "/identities", tag = "identities", security(("token" = [])),
+    responses((status = 200, description = "All sender identities in display order", body = Vec<Identity>), Unauthorized)
+)]
 async fn list(State(st): St) -> ApiResult<Json<Vec<Identity>>> {
     Ok(Json(state(&st, all).await?))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, ToSchema)]
+#[schema(as = IdentityInput)]
 struct Input {
     addr: String,
     name: Option<String>,
@@ -99,6 +107,14 @@ fn conflict(msg: &str) -> AppError {
     AppError(axum::http::StatusCode::CONFLICT, "conflict", msg.into())
 }
 
+/// Add a sender identity.
+///
+/// Needs the `write` scope. Setting `is_default` makes it the only default.
+#[utoipa::path(
+    post, path = "/identities", tag = "identities", security(("token" = [])),
+    request_body = Input,
+    responses((status = 200, description = "All identities after the change", body = Vec<Identity>), BadRequest, Forbidden, Conflict, Unauthorized)
+)]
 async fn create(State(st): St, Extension(caller): Extension<Caller>, Json(i): Json<Input>) -> ApiResult<Json<Vec<Identity>>> {
     need_write(&caller)?;
     let i = clean(i)?;
@@ -125,6 +141,15 @@ async fn create(State(st): St, Extension(caller): Extension<Caller>, Json(i): Js
     Ok(Json(v))
 }
 
+/// Change a sender identity.
+///
+/// Needs the `write` scope.
+#[utoipa::path(
+    put, path = "/identities/{id}", tag = "identities", security(("token" = [])),
+    params(("id" = i64, Path, description = "Identity id")),
+    request_body = Input,
+    responses((status = 200, description = "All identities after the change", body = Vec<Identity>), BadRequest, Forbidden, NotFound, Conflict, Unauthorized)
+)]
 async fn update(State(st): St, Extension(caller): Extension<Caller>, Path(id): Path<i64>, Json(i): Json<Input>) -> ApiResult<Json<Vec<Identity>>> {
     need_write(&caller)?;
     let i = clean(i)?;
@@ -154,6 +179,14 @@ async fn update(State(st): St, Extension(caller): Extension<Caller>, Path(id): P
     Ok(Json(v))
 }
 
+/// Delete a sender identity. The last one can't be deleted (409).
+///
+/// Needs the `write` scope.
+#[utoipa::path(
+    delete, path = "/identities/{id}", tag = "identities", security(("token" = [])),
+    params(("id" = i64, Path, description = "Identity id")),
+    responses((status = 200, description = "All identities after the change", body = Vec<Identity>), Forbidden, NotFound, Conflict, Unauthorized)
+)]
 async fn remove(State(st): St, Extension(caller): Extension<Caller>, Path(id): Path<i64>) -> ApiResult<Json<Vec<Identity>>> {
     need_write(&caller)?;
     let db = st.db.clone();
@@ -184,8 +217,9 @@ fn ensure_default(c: &Connection) -> anyhow::Result<()> {
     Ok(())
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, ToSchema)]
 struct Settings {
+    /// Reply from the address the original was sent to, even if it isn't an identity (catch-all domains).
     reply_from_received: bool,
 }
 
@@ -194,10 +228,23 @@ fn read_settings(c: &Connection) -> anyhow::Result<Settings> {
     Ok(Settings { reply_from_received: v.as_deref() != Some("0") })
 }
 
+/// Get compose settings.
+#[utoipa::path(
+    get, path = "/settings", tag = "identities", security(("token" = [])),
+    responses((status = 200, description = "Current settings", body = Settings), Unauthorized)
+)]
 async fn get_settings(State(st): St) -> ApiResult<Json<Settings>> {
     Ok(Json(state(&st, read_settings).await?))
 }
 
+/// Change compose settings.
+///
+/// Needs the `write` scope.
+#[utoipa::path(
+    put, path = "/settings", tag = "identities", security(("token" = [])),
+    request_body = Settings,
+    responses((status = 200, description = "The saved settings", body = Settings), Forbidden, Unauthorized)
+)]
 async fn put_settings(State(st): St, Extension(caller): Extension<Caller>, Json(s): Json<Settings>) -> ApiResult<Json<Settings>> {
     need_write(&caller)?;
     let v = state(&st, move |c| {

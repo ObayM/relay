@@ -215,6 +215,11 @@ async fn send_one(ctx: &Ctx, id: &str) -> Result<()> {
         Outcome::Sent(_) => tracing::info!(id, "sent"),
         Outcome::Retry(m) | Outcome::Failed(m) => tracing::warn!(id, error = m, "send failed"),
     }
+    match &outcome {
+        Outcome::Sent(_) => crate::hooks::outbox_event("message.sent", id, &item.draft, &msgid, None),
+        Outcome::Failed(m) => crate::hooks::outbox_event("send_failed", id, &item.draft, &msgid, Some(m)),
+        Outcome::Retry(_) => {}
+    }
     if let Outcome::Failed(m) = &outcome {
         crate::push::notify(serde_json::json!({ "kind": "failed", "subject": item.draft.subject, "error": m }), "high");
     }
