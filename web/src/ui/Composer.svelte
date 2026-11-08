@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Bell from '@lucide/svelte/icons/bell'
   import ChevronDown from '@lucide/svelte/icons/chevron-down'
   import FileIcon from '@lucide/svelte/icons/file'
   import Maximize2 from '@lucide/svelte/icons/maximize-2'
@@ -78,6 +79,14 @@
   let prompt = $state(false)
   let confirmDiscard = $state(false)
   let menu = $state(false)
+  let remindMenu = $state(false)
+  let remind = $state<number | null>(null)
+  const REMIND: [days: number, label: string][] = [
+    [1, 'Tomorrow'],
+    [2, 'In 2 days'],
+    [3, 'In 3 days'],
+    [7, 'In a week'],
+  ]
   let custom = $state('')
   let link = $state<string | null>(null)
   let slash = $state<{ from: number; query: string; x: number; y: number } | null>(null)
@@ -313,7 +322,7 @@
   function send(at: number | null) {
     menu = false
     if (!validate()) return
-    sendSession(at)
+    sendSession(at, remind)
   }
 
   function sendCustom() {
@@ -501,6 +510,34 @@
         {/if}
       </div>
       <button class="icon" onclick={() => fileInput.click()} aria-label="Attach files" title="Attach files"><Paperclip size={18} strokeWidth={1.5} /></button>
+      <div class="remind">
+        <button
+          class={remind ? 'chip-on' : 'icon'}
+          onclick={() => (remindMenu = !remindMenu)}
+          aria-label="Remind me if no reply"
+          aria-expanded={remindMenu}
+          title="Remind me if no reply"
+        >
+          <Bell size={remind ? 14 : 18} strokeWidth={remind ? 2 : 1.5} />
+          {#if remind}<span>No reply in {remind === 7 ? '1w' : `${remind}d`}</span>{/if}
+        </button>
+        {#if remindMenu}
+          <button class="click-away" aria-label="Close menu" onclick={() => (remindMenu = false)}></button>
+          <div class="popmenu menu" role="menu">
+            <div class="menu-head">Remind me if nobody replies</div>
+            {#each REMIND as [d, label] (d)}
+              <button class="popmenu-item" role="menuitemradio" aria-checked={remind === d} onclick={() => ((remind = d), (remindMenu = false))}>
+                <span>{label}</span>
+                {#if remind === d}<span class="meta">✓</span>{/if}
+              </button>
+            {/each}
+            {#if remind}
+              <div class="popmenu-sep"></div>
+              <button class="popmenu-item" role="menuitem" onclick={() => ((remind = null), (remindMenu = false))}>Don't remind me</button>
+            {/if}
+          </div>
+        {/if}
+      </div>
       <input bind:this={fileInput} type="file" multiple hidden onchange={(e) => { void addFiles([...(e.currentTarget.files ?? [])], false); e.currentTarget.value = '' }} />
       <span class="saved">{savedText}</span>
       <button class="icon" onclick={askDiscard} aria-label="Discard draft" title="Discard draft"><Trash2 size={18} strokeWidth={1.5} /></button>
@@ -895,6 +932,25 @@
     bottom: 36px;
     min-width: 280px;
   }
+  .remind {
+    position: relative;
+  }
+  .chip-on {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 28px;
+    margin: 0 2px;
+    padding: 0 10px;
+    border-radius: 999px;
+    background: var(--pill-bg);
+    color: var(--pill-ink);
+    font-size: 13px;
+    font-weight: 500;
+  }
+  .chip-on:hover {
+    background: var(--selected);
+  }
   .menu-head {
     padding: 6px 10px 4px;
     font-size: 12px;
@@ -970,6 +1026,9 @@
     }
     .menu {
       bottom: 52px;
+    }
+    .chip-on {
+      height: 40px;
     }
   }
 </style>

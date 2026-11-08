@@ -456,3 +456,31 @@ describe('snooze', () => {
     expect(snoozeState(1)).toEqual({ snooze_until: null, badge: 'snoozed' })
   })
 })
+
+describe('follow-up reminders', () => {
+  const badge = (t: number) => mail.db.selectValue('select badge from threads where id = ?', [t])
+  beforeEach(() => {
+    mail.act({ op: 'archive', thread_ids: [1], folder_id: INBOX })
+    mail.db.exec(`update threads set badge = 'no_reply', bumped_at = ${now + 5} where id = 1`)
+    mail.act({ op: 'star', thread_ids: [1] })
+  })
+
+  it('shows a due thread in Inbox with nothing in it, and keeps it there when opened', () => {
+    expect(tf(1).find((f) => f.folder_id === INBOX)).toEqual({ folder_id: INBOX, sort_date: now + 5, count: 0, unread: 0 })
+    expect(mail.threads(INBOX, 0, 10).map((t) => t.id)).toEqual([1, 2])
+    mail.act({ op: 'read', thread_ids: [1] })
+    expect(badge(1)).toBe('no_reply')
+    expect(mail.threads(INBOX, 0, 10).map((t) => t.id)).toEqual([1, 2])
+  })
+
+  it('archiving from Inbox clears the reminder without moving mail, and rolls back', () => {
+    const r = mail.act({ op: 'archive', thread_ids: [1], folder_id: INBOX })!
+    expect(badge(1)).toBeNull()
+    expect(mail.threads(INBOX, 0, 10).map((t) => t.id)).toEqual([2])
+    expect(msgs([10, 11, 12]).map((m: any) => m.folder_id)).toEqual([ARCHIVE, ARCHIVE, ARCHIVE])
+    expect(r.inverse).toEqual([])
+    mail.rollback(r.opId)
+    expect(badge(1)).toBe('no_reply')
+    expect(mail.threads(INBOX, 0, 10).map((t) => t.id)).toEqual([1, 2])
+  })
+})

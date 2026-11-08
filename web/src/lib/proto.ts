@@ -188,6 +188,7 @@ export interface Upload {
 export interface SendRequest {
   draft: Draft
   send_at?: number | null
+  followup_days?: number | null
 }
 
 export interface OutboxItem {

@@ -185,9 +185,15 @@ async fn send_one(ctx: &Ctx, id: &str) -> Result<()> {
         let conn = ctx.db.state();
         match &outcome {
             Outcome::Sent(warn) => {
+                let at = now_ms();
                 conn.execute(
                     "UPDATE outbox SET status = 'sent', attempts = attempts + 1, last_error = ?, sent_msgid = ?, sent_at = ? WHERE id = ?",
-                    params![warn, msgid, now_ms(), id],
+                    params![warn, msgid, at, id],
+                )?;
+                conn.execute(
+                    "INSERT OR REPLACE INTO followups(sent_msgid, thread_root_msgid, due, status)
+                     SELECT sent_msgid, sent_msgid, ? + followup_days * 86400000, 'pending' FROM outbox WHERE id = ? AND followup_days > 0",
+                    params![at, id],
                 )?;
             }
             Outcome::Retry(m) => {

@@ -311,3 +311,56 @@ fn snooze_wakes_bumps_and_unsnoozes_on_reply() {
     assert_eq!(count(&c(), "SELECT count(*) FROM threads WHERE snooze_until IS NULL"), 1);
     assert_eq!(count(&db.state(), "SELECT count(*) FROM snoozes"), 0);
 }
+
+#[test]
+fn followup_fires_into_inbox_and_closes_on_reply() {
+    let (db, inbox, sent) = setup();
+    db.state().execute("INSERT INTO identities(addr, is_default, sort) VALUES ('Me@obayy.dev', 1, 0)", []).unwrap();
+    let archive = store::upsert_folder(&db.mail(), "Archive", "Archive", Some("archive"), Some("/"), true).unwrap();
+    store::upsert_folder(&db.mail(), "Snoozed", "Snoozed", Some("snoozed"), Some("/"), true).unwrap();
+    let c = || db.mail();
+    let st = || db.state();
+    let status = |id: &str| -> String { st().query_row("SELECT status FROM followups WHERE sent_msgid = ?", [id], |r| r.get(0)).unwrap() };
+    let in_inbox = || count(&c(), &format!("SELECT count(*) FROM thread_folders WHERE folder_id = {inbox}"));
+    let t = insert(&c(), msg(sent, 1, "out@x", &[], "me@obayy.dev", "Proposal", 1000, store::SEEN));
+    st().execute("INSERT INTO followups(sent_msgid, thread_root_msgid, due, status) VALUES ('out@x', 'out@x', 5000, 'pending')", []).unwrap();
+
+    assert_eq!(crate::ops::check_followups(&db, 4000).unwrap(), 0);
+    // A later message of my own isn't a reply.
+    insert(&c(), msg(sent, 2, "out2@x", &["out@x"], "me@obayy.dev", "Re: Proposal", 2000, store::SEEN));
+    assert_eq!(crate::ops::check_followups(&db, 6000).unwrap(), 1);
+    assert_eq!(status("out@x"), "fired");
+    assert_eq!(count(&c(), "SELECT count(*) FROM threads WHERE badge = 'no_reply'"), 1);
+    // Only in Sent, but it shows at the top of Inbox.
+    assert_eq!(count(&c(), &format!("SELECT sort_date FROM thread_folders WHERE folder_id = {inbox}")), 6000);
+
+    // Opening it keeps the reminder.
+    crate::ops::apply(&db, &action("r1", "read", t, None)).unwrap();
+    assert_eq!(in_inbox(), 1);
+
+    // Snoozing it with nothing to move means "remind me again then".
+    let now = crate::db::now_ms();
+    let mut a = action("s1", "snooze", t, Some(inbox));
+    a.args.until = Some(now + 60_000);
+    crate::ops::apply(&db, &a).unwrap();
+    assert_eq!(in_inbox(), 0);
+    assert_eq!(count(&st(), "SELECT count(*) FROM snoozes"), 0);
+    assert_eq!(status("out@x"), "pending");
+    assert_eq!(crate::ops::check_followups(&db, now + 61_000).unwrap(), 1);
+    assert_eq!(in_inbox(), 1);
+
+    // Archiving clears it without moving any mail.
+    crate::ops::apply(&db, &action("a1", "archive", t, Some(inbox))).unwrap();
+    assert_eq!(in_inbox(), 0);
+    assert_eq!(count(&c(), &format!("SELECT count(*) FROM messages WHERE folder_id = {archive}")), 0);
+    crate::ops::check_followups(&db, now + 62_000).unwrap();
+    assert_eq!(status("out@x"), "done");
+
+    // A reply before the due date closes it quietly.
+    insert(&c(), msg(sent, 3, "q@x", &[], "me@obayy.dev", "Question", 3000, store::SEEN));
+    insert(&c(), msg(inbox, 1, "ans@x", &["q@x"], "ali@x.com", "Re: Question", 4000, 0));
+    st().execute("INSERT INTO followups(sent_msgid, thread_root_msgid, due, status) VALUES ('q@x', 'q@x', 9000, 'pending')", []).unwrap();
+    assert_eq!(crate::ops::check_followups(&db, 5000).unwrap(), 0);
+    assert_eq!(status("q@x"), "replied");
+    assert_eq!(count(&c(), "SELECT count(*) FROM threads WHERE badge IS NOT NULL"), 0);
+}

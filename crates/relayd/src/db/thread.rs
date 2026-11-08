@@ -203,6 +203,14 @@ pub fn recompute(conn: &Connection, threads: impl IntoIterator<Item = i64>) -> R
              FROM messages WHERE thread_id = ?1 GROUP BY folder_id",
         )?
         .execute([t])?;
+        // A follow-up that came due shows the thread in Inbox even when none of its mail is there (a new message
+        // that only lives in Sent). Archiving, moving or snoozing it clears the badge, which takes it out again.
+        conn.prepare_cached(
+            "INSERT OR IGNORE INTO thread_folders(thread_id, folder_id, sort_date, count, unread)
+             SELECT t.id, f.id, MAX(COALESCE(t.last_date, 0), COALESCE(t.bumped_at, 0)), 0, 0
+             FROM threads t JOIN folders f ON f.role = 'inbox' WHERE t.id = ?1 AND t.badge = 'no_reply'",
+        )?
+        .execute([t])?;
         touched(conn, t)?;
         log_change(conn, "thread", t, "upsert")?;
     }

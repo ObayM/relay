@@ -355,6 +355,10 @@ async fn send_draft(State(st): St, Extension(caller): Extension<Caller>, Json(re
     validate(&st, &req.draft)?;
     let now = now_ms();
     let send_at = req.send_at.map_or(now + st.cfg.send.undo_seconds as i64 * 1000, |t| t.max(now));
+    let followup = req.followup_days;
+    if followup.is_some_and(|d| !(1..=90).contains(&d)) {
+        return Err(AppError::bad("follow-up must be 1-90 days"));
+    }
     let id = new_id()?;
     let msgid = new_msgid(send::domain(&st.cfg))?;
     let mut d = req.draft;
@@ -371,8 +375,8 @@ async fn send_draft(State(st): St, Extension(caller): Extension<Caller>, Json(re
         let tx = c.unchecked_transaction()?;
         save_draft(&tx, &mut d, true, None)?;
         tx.execute(
-            "INSERT INTO outbox(id, draft_json, status, send_at, attempts, created_at, sent_msgid) VALUES (?, ?, 'queued', ?, 0, ?, ?)",
-            params![oid, serde_json::to_string(&d)?, send_at, now, msgid],
+            "INSERT INTO outbox(id, draft_json, status, send_at, attempts, created_at, sent_msgid, followup_days) VALUES (?, ?, 'queued', ?, 0, ?, ?, ?)",
+            params![oid, serde_json::to_string(&d)?, send_at, now, msgid, followup],
         )?;
         let item = send::outbox_item(&tx, &oid)?.ok_or_else(|| anyhow::anyhow!("outbox insert vanished"))?;
         tx.commit()?;

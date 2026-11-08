@@ -230,12 +230,12 @@ export function discardSession() {
   if (api) void removeDraft(api.snapshot().id)
 }
 
-export function sendSession(sendAt: number | null) {
+export function sendSession(sendAt: number | null, followupDays: number | null = null) {
   const api = live
   const s = compose.session
   compose.session = null
   live = null
-  if (api && s) send(api.snapshot(), sendAt, s.threadId)
+  if (api && s) send(api.snapshot(), sendAt, s.threadId, followupDays)
 }
 
 const undoAction = { label: 'Undo', run: () => void undoSend() }
@@ -256,9 +256,9 @@ async function post(req: SendRequest): Promise<{ item?: OutboxItem; error?: stri
   }
 }
 
-function send(draft: Draft, sendAt: number | null, threadId: number | null) {
+function send(draft: Draft, sendAt: number | null, threadId: number | null, followupDays: number | null = null) {
   stopSaving()
-  const req: SendRequest = { draft, send_at: sendAt }
+  const req: SendRequest = { draft, send_at: sendAt, ...(followupDays && { followup_days: followupDays }) }
   const s: Sent = { draft, threadId, item: null, queued: false, settled: Promise.resolve() }
   last = s
   sendToast(sendAt, sendAt ?? Date.now() + UNDO_MS)

@@ -285,6 +285,9 @@ pub struct SendRequest {
     /// Unix ms. None means now + the server's undo window.
     #[serde(default)]
     pub send_at: Option<i64>,
+    /// Bring the thread back with a "No reply yet" badge if nobody answers within this many days.
+    #[serde(default)]
+    pub followup_days: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

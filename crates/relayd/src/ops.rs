@@ -99,13 +99,14 @@ pub fn apply(db: &Db, req: &ActionRequest) -> Result<(bool, i64), Rejected> {
     let tx = conn.unchecked_transaction().map_err(anyhow::Error::from)?;
     let before = max_seq(&tx)?;
     let rows = targets(&tx, req)?;
-    if rows.is_empty() {
+    let op = req.op.as_str();
+    let reminded = if MOVES.contains(&op) && op != "unsnooze" { reminded(&tx, &req.thread_ids)? } else { vec![] };
+    if rows.is_empty() && reminded.is_empty() {
         return Err(Rejected::NotFound("no matching messages".into()));
     }
 
     let mut args = OpArgs { message_ids: rows.iter().map(|r| r.0).collect(), ..Default::default() };
     let mut threads = vec![];
-    let op = req.op.as_str();
     let until = match (op, req.args.until) {
         ("snooze", Some(t)) if t > now_ms() => Some(t),
         ("snooze", _) => return Err(Rejected::BadRequest("snooze needs a wake time in the future".into())),
@@ -139,6 +140,13 @@ pub fn apply(db: &Db, req: &ActionRequest) -> Result<(bool, i64), Rejected> {
                     log_change(&tx, "message", *id, "upsert")?;
                 }
             }
+            {
+                let mut q = tx.prepare_cached("UPDATE threads SET badge = NULL WHERE id = ?").map_err(anyhow::Error::from)?;
+                for &t in &reminded {
+                    q.execute([t]).map_err(anyhow::Error::from)?;
+                    threads.push(t);
+                }
+            }
             if op == "snooze" || op == "unsnooze" {
                 let mut q = tx
                     .prepare_cached(
@@ -166,7 +174,7 @@ pub fn apply(db: &Db, req: &ActionRequest) -> Result<(bool, i64), Rejected> {
                 }
             }
             if op == "read" {
-                let mut q = tx.prepare_cached("UPDATE threads SET badge = NULL WHERE id = ? AND badge IS NOT NULL").map_err(anyhow::Error::from)?;
+                let mut q = tx.prepare_cached("UPDATE threads SET badge = NULL WHERE id = ? AND badge = 'snoozed'").map_err(anyhow::Error::from)?;
                 for &t in &req.thread_ids {
                     if q.execute([t]).map_err(anyhow::Error::from)? > 0 {
                         threads.push(t);
@@ -202,7 +210,12 @@ pub fn apply(db: &Db, req: &ActionRequest) -> Result<(bool, i64), Rejected> {
     // mail.db commits first: if state.db fails, the next sync puts the server's truth back.
     let seq = max_seq(&tx)?;
     let keys: Vec<String> =
-        if op == "snooze" || op == "unsnooze" { req.thread_ids.iter().map(|&t| snooze_key(&tx, t)).collect::<Result<_>>()? } else { vec![] };
+        if (op == "snooze" || op == "unsnooze") && !rows.is_empty() { req.thread_ids.iter().map(|&t| snooze_key(&tx, t)).collect::<Result<_>>()? } else { vec![] };
+    // Snoozing a reminder that has no mail to move (it only lives in Sent) means "remind me again then".
+    let rearm: Vec<String> = match until {
+        Some(_) if rows.is_empty() => thread_msgids(&tx, &reminded)?,
+        _ => vec![],
+    };
     let state = db.state();
     tx.commit().map_err(anyhow::Error::from)?;
     for k in &keys {
@@ -215,6 +228,11 @@ pub fn apply(db: &Db, req: &ActionRequest) -> Result<(bool, i64), Rejected> {
         }
         .map_err(anyhow::Error::from)?;
     }
+    for m in &rearm {
+        state
+            .execute("UPDATE followups SET status = 'pending', due = ? WHERE sent_msgid = ? AND status IN ('fired', 'done')", params![until, m])
+            .map_err(anyhow::Error::from)?;
+    }
     state
         .execute(
             "INSERT INTO pending_ops(op_id, kind, args_json, status, attempts, created_at) VALUES (?, ?, ?, 'queued', 0, ?)",
@@ -222,6 +240,94 @@ pub fn apply(db: &Db, req: &ActionRequest) -> Result<(bool, i64), Rejected> {
         )
         .map_err(anyhow::Error::from)?;
     Ok((true, seq))
+}
+
+fn reminded(conn: &Connection, threads: &[i64]) -> Result<Vec<i64>> {
+    let mut q = conn.prepare_cached("SELECT 1 FROM threads WHERE id = ? AND badge = 'no_reply'")?;
+    let mut out = vec![];
+    for &t in threads {
+        if q.exists([t])? {
+            out.push(t);
+        }
+    }
+    Ok(out)
+}
+
+fn thread_msgids(conn: &Connection, threads: &[i64]) -> Result<Vec<String>> {
+    let mut q = conn.prepare_cached("SELECT msgid FROM messages WHERE thread_id = ? AND msgid IS NOT NULL")?;
+    let mut out = vec![];
+    for &t in threads {
+        out.extend(q.query_map([t], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?);
+    }
+    Ok(out)
+}
+
+/// PLAN 7.17. A follow-up fires when it's due and nobody but you wrote in the thread after the sent message:
+/// the thread gets the "No reply yet" badge and is bumped into Inbox. A reply closes it, before or after it fires.
+pub fn check_followups(db: &Db, now: i64) -> Result<usize> {
+    let open: Vec<(String, i64, String)> = db
+        .state()
+        .prepare("SELECT sent_msgid, due, status FROM followups WHERE status IN ('pending', 'fired')")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    if open.is_empty() {
+        return Ok(0);
+    }
+    let mine: Vec<String> =
+        db.state().prepare("SELECT lower(addr) FROM identities")?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+    let mut fired = 0;
+    let mut status: Vec<(String, &str)> = vec![];
+    let mut touched = vec![];
+    {
+        let conn = db.mail();
+        let tx = conn.unchecked_transaction()?;
+        for (msgid, due, st) in open {
+            let sent: Option<(i64, i64)> = tx
+                .query_row(
+                    "SELECT thread_id, COALESCE(internal_date, date) FROM messages WHERE msgid = ? AND thread_id IS NOT NULL ORDER BY date LIMIT 1",
+                    [&msgid],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
+            // The Sent copy isn't synced yet. Give up a week after it was due.
+            let Some((t, at)) = sent else {
+                if now > due + 7 * 86_400_000 {
+                    status.push((msgid, "lost"));
+                }
+                continue;
+            };
+            let replied = {
+                let mut q = tx.prepare_cached(
+                    "SELECT lower(from_addr) FROM messages WHERE thread_id = ? AND COALESCE(internal_date, date) > ? AND from_addr IS NOT NULL",
+                )?;
+                let froms = q.query_map(params![t, at], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+                froms.iter().any(|f| !mine.contains(f))
+            };
+            let badge: Option<String> = tx.query_row("SELECT badge FROM threads WHERE id = ?", [t], |r| r.get(0)).optional()?.flatten();
+            let showing = badge.as_deref() == Some("no_reply");
+            if replied {
+                if st == "fired" && showing {
+                    tx.execute("UPDATE threads SET badge = NULL WHERE id = ?", [t])?;
+                    touched.push(t);
+                }
+                status.push((msgid, "replied"));
+            } else if st == "pending" && due <= now {
+                tx.execute("UPDATE threads SET badge = 'no_reply', bumped_at = ? WHERE id = ?", params![now, t])?;
+                touched.push(t);
+                fired += 1;
+                status.push((msgid, "fired"));
+            } else if st == "fired" && !showing {
+                status.push((msgid, "done"));
+            }
+        }
+        thread::recompute(&tx, touched)?;
+        tx.commit()?;
+    }
+    let state = db.state();
+    for (m, s) in status {
+        state.execute("UPDATE followups SET status = ? WHERE sent_msgid = ?", params![s, m])?;
+    }
+    Ok(fired)
 }
 
 /// Snoozes outlive thread ids (a resync can renumber threads), so they're keyed on the first message's Message-ID.
@@ -243,6 +349,13 @@ pub async fn snooze_loop(db: Db, jobs: tokio::sync::mpsc::UnboundedSender<crate:
     loop {
         tokio::time::sleep(std::time::Duration::from_secs(15)).await;
         let d = db.clone();
+        let f = db.clone();
+        match tokio::task::spawn_blocking(move || check_followups(&f, now_ms())).await {
+            Ok(Ok(0)) => {}
+            Ok(Ok(n)) => tracing::info!(n, "follow-ups came due"),
+            Ok(Err(e)) => tracing::warn!(error = format!("{e:#}"), "follow-up check failed"),
+            Err(e) => tracing::warn!(error = format!("{e:#}"), "follow-up check failed"),
+        }
         match tokio::task::spawn_blocking(move || wake_snoozes(&d, now_ms())).await {
             Ok(Ok(0)) => {}
             Ok(Ok(n)) => {

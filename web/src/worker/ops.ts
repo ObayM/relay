@@ -91,8 +91,13 @@ export function inverseOps(op: string, eff: Effect): ActRequest[] {
 export function act(mail: MailDb, input: ActRequest, opId: string = crypto.randomUUID()): Acted | null {
   const req = homeFolder(mail, input)
   const rows = targets(mail, req)
-  if (!rows.length) return null
   const op = req.op
+  // Mirrors reminded() in ops.rs: moving a thread that's in Inbox only because a follow-up came due clears the badge.
+  const reminded =
+    isMove(op) && op !== 'unsnooze'
+      ? (req.thread_ids ?? []).filter((t) => mail.one("select 1 as id from threads where id = ? and badge = 'no_reply'", [t]))
+      : []
+  if (!rows.length && !reminded.length) return null
   const eff: Effect = { ids: [], folder: null, set: 0, clear: 0, prev: [], threads: [], folders: [] }
   const prev = (r: Target): [number, number, number] => [r.id, r.folder, r.flags]
 
@@ -107,13 +112,18 @@ export function act(mail: MailDb, input: ActRequest, opId: string = crypto.rando
     eff.folder = target
     eff.folders.push(target)
     for (const r of rows) if (r.folder !== target) eff.prev.push(prev(r))
+    if (reminded.length) {
+      eff.badges = reminded.map((t) => [t, 'no_reply'])
+      const inbox = mail.one("select id from folders where role = 'inbox'")?.id as number | undefined
+      if (inbox != null) eff.folders.push(inbox)
+    }
   } else if (op in FLAG_OPS) {
     ;[eff.set, eff.clear] = FLAG_OPS[op]
     for (const r of rows) if (((r.flags | eff.set) & ~eff.clear) !== r.flags) eff.prev.push(prev(r))
     if (op === 'read') {
       eff.badges = (req.thread_ids ?? [])
         .map((t) => [t, mail.one('select badge from threads where id = ?', [t])?.badge] as [number, unknown])
-        .filter((b): b is [number, string] => typeof b[1] === 'string')
+        .filter((b): b is [number, string] => b[1] === 'snoozed')
     }
   } else if (op === 'delete_forever') {
     for (const r of rows) {
@@ -219,6 +229,12 @@ function recompute(mail: MailDb, threads: Iterable<number>, folders: Iterable<nu
       `insert into thread_folders(thread_id, folder_id, sort_date, count, unread)
        select thread_id, folder_id, max(coalesce(max(date), 0), coalesce((select bumped_at from threads where id = ?1), 0)), count(*), sum(flags & 1 = 0)
        from messages where thread_id = ?1 group by folder_id`,
+      [t],
+    )
+    mail.run(
+      `insert or ignore into thread_folders(thread_id, folder_id, sort_date, count, unread)
+       select t.id, f.id, max(coalesce(t.last_date, 0), coalesce(t.bumped_at, 0)), 0, 0
+       from threads t join folders f on f.role = 'inbox' where t.id = ?1 and t.badge = 'no_reply'`,
       [t],
     )
   }
