@@ -12,3 +12,9 @@ path = "src/main.rs"
 [dependencies]
 anyhow.workspace = true
 clap = { version = "4", features = ["derive"] }
+serde.workspace = true
+serde_json.workspace = true
+relay-proto.workspace = true
+ureq = { version = "3.5", features = ["json"] }
+jiff = "0.2"
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
