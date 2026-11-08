@@ -72,3 +72,69 @@ async function hashed(req) {
   }
   return res
 }
+
+function present(p) {
+  const subject = p.subject || '(no subject)'
+  if (p.kind === 'mail') return { title: p.from_name || 'New mail', body: p.snippet ? `${subject}\n${p.snippet}` : subject, actions: true }
+  if (p.kind === 'followup') return { title: 'No reply yet', body: subject }
+  if (p.kind === 'failed') return { title: 'Couldn’t send', body: p.error ? `${subject}\n${p.error}` : subject }
+  return { title: p.title || 'Relay', body: p.body || '' }
+}
+
+self.addEventListener('push', (e) => {
+  let p
+  try {
+    p = e.data.json()
+  } catch {
+    return
+  }
+  e.waitUntil(
+    (async () => {
+      if (typeof p.unread === 'number' && navigator.setAppBadge) await navigator.setAppBadge(p.unread).catch(() => {})
+      const wins = await self.clients.matchAll({ type: 'window' })
+      const focused = wins.find((c) => c.focused)
+      if (focused) return focused.postMessage({ type: 'push', payload: p })
+      const n = present(p)
+      const tag = p.thread_id ? `t${p.thread_id}` : p.kind
+      await self.registration.showNotification(n.title, {
+        body: n.body,
+        tag,
+        renotify: p.kind !== 'test',
+        icon: '/icons/icon-192.png',
+        data: { thread: p.thread_id, folder: p.folder_id },
+        actions: n.actions
+          ? [
+              { action: 'archive', title: 'Archive' },
+              { action: 'read', title: 'Mark read' },
+            ]
+          : [],
+      })
+    })(),
+  )
+})
+
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close()
+  const { thread, folder } = e.notification.data || {}
+  e.waitUntil(
+    (async () => {
+      if ((e.action === 'archive' || e.action === 'read') && thread) {
+        const res = await fetch('/api/v1/actions', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json', 'X-Relay': '1', 'X-Requested-With': 'XMLHttpRequest' },
+          body: JSON.stringify({ op_id: crypto.randomUUID(), op: e.action, thread_ids: [thread], folder_id: folder ?? null }),
+        }).catch(() => null)
+        if (res?.ok) return
+      }
+      const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+      const win = wins.find((c) => new URL(c.url).origin === location.origin)
+      if (win) {
+        await win.focus()
+        if (thread) win.postMessage({ type: 'open', thread })
+        return
+      }
+      await self.clients.openWindow(thread ? `/t/${thread}` : '/')
+    })(),
+  )
+})

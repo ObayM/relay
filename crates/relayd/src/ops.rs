@@ -276,6 +276,7 @@ pub fn check_followups(db: &Db, now: i64) -> Result<usize> {
     let mine: Vec<String> =
         db.state().prepare("SELECT lower(addr) FROM identities")?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
     let mut fired = 0;
+    let mut notes = vec![];
     let mut status: Vec<(String, &str)> = vec![];
     let mut touched = vec![];
     {
@@ -315,6 +316,8 @@ pub fn check_followups(db: &Db, now: i64) -> Result<usize> {
                 tx.execute("UPDATE threads SET badge = 'no_reply', bumped_at = ? WHERE id = ?", params![now, t])?;
                 touched.push(t);
                 fired += 1;
+                let subject: Option<String> = tx.query_row("SELECT subject FROM threads WHERE id = ?", [t], |r| r.get(0))?;
+                notes.push(serde_json::json!({ "kind": "followup", "thread_id": t, "subject": subject.unwrap_or_default() }));
                 status.push((msgid, "fired"));
             } else if st == "fired" && !showing {
                 status.push((msgid, "done"));
@@ -326,6 +329,9 @@ pub fn check_followups(db: &Db, now: i64) -> Result<usize> {
     let state = db.state();
     for (m, s) in status {
         state.execute("UPDATE followups SET status = ? WHERE sent_msgid = ?", params![s, m])?;
+    }
+    for n in notes {
+        crate::push::notify(n, "normal");
     }
     Ok(fired)
 }

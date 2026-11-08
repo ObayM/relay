@@ -215,6 +215,9 @@ async fn send_one(ctx: &Ctx, id: &str) -> Result<()> {
         Outcome::Sent(_) => tracing::info!(id, "sent"),
         Outcome::Retry(m) | Outcome::Failed(m) => tracing::warn!(id, error = m, "send failed"),
     }
+    if let Outcome::Failed(m) = &outcome {
+        crate::push::notify(serde_json::json!({ "kind": "failed", "subject": item.draft.subject, "error": m }), "high");
+    }
     broadcast(ctx, id);
     if matches!(outcome, Outcome::Sent(_)) {
         delete_draft(ctx, &item.draft.id)?;

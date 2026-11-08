@@ -1,5 +1,6 @@
 pub mod auth;
 mod compose;
+mod push;
 pub mod rows;
 mod ws;
 
@@ -97,6 +98,7 @@ pub fn router(st: Arc<AppState>) -> Router {
         .route("/search", get(search))
         .route("/ws", get(ws::handler))
         .merge(compose::routes())
+        .merge(push::routes())
         .fallback(|| async { AppError::not_found() });
     Router::new()
         .nest("/api/v1", api)

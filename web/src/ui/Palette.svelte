@@ -6,6 +6,7 @@
   import { SHORTCUTS, hint, type ShortcutId } from '../lib/shortcuts'
   import { fullName } from '../lib/senders'
   import { store } from '../lib/store'
+  import { disablePush, enablePush, pushState, testPush, type PushState } from '../lib/push'
   import { getTheme, setTheme, type Theme } from '../lib/theme'
 
   const RECENT_KEY = 'palette-recent'
@@ -44,6 +45,7 @@
   let messages = $state.raw<Item[]>([])
   let recents = $state(parseRecents(getPref(RECENT_KEY)))
   let theme = $state(getTheme())
+  let push = $state<PushState>('unsupported')
   let input: HTMLInputElement
   let list: HTMLUListElement
   let seq = 0
@@ -67,6 +69,12 @@
     for (const [t, label] of THEMES) {
       out.push({ id: `set:theme:${t}`, title: `Theme: ${label}`, section: 'Settings', detail: theme === t ? 'current' : undefined, keywords: 'appearance dark light' })
     }
+    if (push === 'off') out.push({ id: 'set:push:on', title: 'Turn on notifications on this device', section: 'Settings', keywords: 'push alerts' })
+    if (push === 'denied') out.push({ id: 'set:push:on', title: 'Turn on notifications on this device', section: 'Settings', detail: 'blocked in browser settings', keywords: 'push alerts' })
+    if (push === 'on') {
+      out.push({ id: 'set:push:test', title: 'Send a test notification', section: 'Settings', keywords: 'push alerts' })
+      out.push({ id: 'set:push:off', title: 'Turn off notifications on this device', section: 'Settings', keywords: 'push alerts' })
+    }
     out.push({ id: 'set:sidebar', title: ctx.sidebarOpen ? 'Hide sidebar' : 'Show sidebar', section: 'Settings', hint: '[', keywords: 'folders' })
     if (!ctx.narrow) {
       for (const [m, label] of MODES) {
@@ -79,7 +87,10 @@
   const blocks = $derived(buildBlocks(items, query, recents))
   const flat = $derived(blocks.flatMap((b) => b.items))
 
-  onMount(() => input.focus())
+  onMount(() => {
+    input.focus()
+    void pushState().then((s) => (push = s))
+  })
 
   $effect(() => {
     const q = query.trim()
@@ -127,7 +138,8 @@
     else if (kind === 'msg') onOpen(Number(a))
     else if (a === 'theme') {
       setTheme(b as Theme)
-    } else if (a === 'sidebar') onSidebar()
+    } else if (a === 'push') void (b === 'on' ? enablePush() : b === 'off' ? disablePush() : testPush())
+    else if (a === 'sidebar') onSidebar()
     else if (a === 'mode') onMode(b as ReaderMode)
   }
 

@@ -14,6 +14,7 @@
   import type { Ctx } from './lib/palette'
   import { initOutbox, outboxCounts } from './lib/outbox.svelte'
   import { navigate, route } from './lib/router.svelte'
+  import { listenPush, setAppBadge } from './lib/push'
   import { clearSearch, initSearch, rememberQuery, search, setQuery } from './lib/search.svelte'
   import { createMatcher, type ShortcutId } from './lib/shortcuts'
   import { formatWake } from './lib/snooze'
@@ -82,6 +83,7 @@
     initSearch()
     void reloadFolders()
     launch()
+    listenPush(openPushed)
     fetch('/api/v1/me', { headers: { 'X-Requested-With': 'XMLHttpRequest' }, credentials: 'same-origin' })
       .then((r) => {
         if (r.status === 401) redirectToLogin()
@@ -137,6 +139,14 @@
     } else if (l.q) setQuery(l.q)
     else bar?.focus()
   }
+
+  function openPushed(id: number) {
+    if (searching) clearSearch()
+    navigate('inbox', id)
+    drawer = false
+  }
+
+  $effect(() => setAppBadge(folders.find((f) => f.role === 'inbox')?.unread ?? 0))
 
   function openThread(id: number) {
     if (searching) rememberQuery(search.q)

@@ -6,6 +6,7 @@ mod mime;
 mod ops;
 mod parts_cache;
 mod proxy;
+mod push;
 mod search;
 mod send;
 
@@ -43,6 +44,8 @@ async fn main() -> anyhow::Result<()> {
     let engine = imap::start(cfg.clone(), db.clone(), proxy_key.clone());
     tokio::spawn(ops::snooze_loop(db.clone(), engine.jobs.clone()));
     send::seed_identity(&db, &cfg)?;
+    push::init(db.clone(), &cfg.account.user)?;
+    tokio::spawn(push::mail_loop(db.clone(), cfg.push.vip_auto));
     send::start(send::Ctx { db: db.clone(), cfg: cfg.clone(), engine: engine.clone(), proxy_key: proxy_key.clone() });
     let images = proxy::ImageCache::new(cfg.storage.data_dir.join("images"), cfg.storage.image_cache_mb * 1024 * 1024)?;
     let state = Arc::new(api::AppState {
