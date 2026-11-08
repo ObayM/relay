@@ -6,11 +6,13 @@
   let {
     folders,
     exclude,
+    label = 'Move to',
     onPick,
     onClose,
   }: {
     folders: FolderRow[]
     exclude: number | null
+    label?: string
     onPick: (f: FolderRow) => void
     onClose: () => void
   } = $props()
@@ -49,8 +51,8 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
 <div class="scrim" onclick={(e) => e.target === e.currentTarget && onClose()}>
-  <div class="box" role="dialog" aria-label="Move to folder">
-    <input bind:this={input} bind:value={query} onkeydown={key} placeholder="Move to…" autocomplete="off" spellcheck="false" />
+  <div class="box" role="dialog" aria-label="{label} folder">
+    <input bind:this={input} bind:value={query} onkeydown={key} placeholder="{label}…" autocomplete="off" spellcheck="false" />
     <ul role="listbox">
       {#each matches as f, i (f.id)}
         <li role="option" aria-selected={i === at}>

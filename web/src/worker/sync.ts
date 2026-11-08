@@ -76,6 +76,26 @@ export class Sync {
     this.send({ t: 'view', folder })
   }
 
+  /**
+   * Pulls the change log now and re-announces the viewed folder. The server has no "poll this folder now"
+   * message yet, so a change that IMAP hasn't reported to relayd still waits for its poll; a dead socket is retried at once.
+   */
+  async refresh() {
+    if (this.stopped || this.booting) return
+    if (!this.socketOpen()) {
+      this.attempts = 0
+      clearTimeout(this.retryTimer)
+      await this.boot(false)
+      return
+    }
+    this.send({ t: 'view', folder: this.folderView })
+    try {
+      await this.catchUpRest()
+    } catch {
+      // the socket keeps delivering whatever this missed
+    }
+  }
+
   prefetchThreads(ids: number[]) {
     this.want(this.mail.bodiesWantedForThreads(ids, 100))
   }

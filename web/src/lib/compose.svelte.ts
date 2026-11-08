@@ -119,12 +119,13 @@ async function needIdentities(): Promise<Identity[] | null> {
   return null
 }
 
-export async function openNew(to: Addr[] = []) {
+export async function openNew(to: Addr[] = [], init: { cc?: Addr[]; bcc?: Addr[]; subject?: string; body?: string } = {}) {
   const ids = await needIdentities()
   if (!ids) return
   const c = pickIdentity(ids, null)
-  const parts: DocParts = { body: '', signature: c.signature, quote: '' }
-  open({ kind: 'new', fresh: true, threadId: null, draft: blankDraft({ from: c.from, to, html: assemble(parts) }), parts, quoteOpen: false })
+  const parts: DocParts = { body: init.body ?? '', signature: c.signature, quote: '' }
+  const draft = blankDraft({ from: c.from, to, cc: init.cc ?? [], bcc: init.bcc ?? [], subject: init.subject ?? '', html: assemble(parts) })
+  open({ kind: 'new', fresh: true, threadId: null, draft, parts, quoteOpen: false })
 }
 
 export async function openReply(kind: Exclude<ComposeKind, 'new'>, m: MessageHeader, body: Body | null, threadId: number | null) {

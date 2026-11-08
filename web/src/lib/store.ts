@@ -264,6 +264,10 @@ export class Store {
     return this.call<void>('view', folder)
   }
 
+  refresh() {
+    return this.call<void>('refresh')
+  }
+
   getMeta(key: string) {
     return this.call<string | null>('getMeta', key)
   }
