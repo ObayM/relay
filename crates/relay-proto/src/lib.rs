@@ -285,6 +285,30 @@ pub struct OutboxItem {
     pub sent_msgid: Option<String>,
 }
 
+/// `GET /api/v1/search?q=&limit=` (limit default 50, max 200). Operators are in PLAN 7.18.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SearchHit {
+    pub thread_id: i64,
+    /// The best matching message in the thread.
+    pub message_id: i64,
+    pub date: i64,
+    /// Plain text around the match (not HTML).
+    pub snippet: String,
+    /// `[start, end)` ranges in `snippet` to highlight, in UTF-16 code units (JS string indices).
+    pub marks: Vec<[u32; 2]>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SearchResults {
+    /// Best first: relevance blended with recency, or newest first when the query has no words.
+    pub hits: Vec<SearchHit>,
+    /// Thread rows for the hits, for clients that don't have them cached.
+    pub threads: Vec<Thread>,
+    pub took_ms: u64,
+    /// Operators the server couldn't use (unknown folder, bad size or date), shown as a hint.
+    pub ignored: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum ClientMsg {
