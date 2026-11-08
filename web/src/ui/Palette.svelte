@@ -30,6 +30,7 @@
     onSidebar,
     onMode,
     onIdentities,
+    onTokens,
     onClose,
   }: {
     ctx: Ctx
@@ -39,6 +40,7 @@
     onSidebar: () => void
     onMode: (m: ReaderMode) => void
     onIdentities: () => void
+    onTokens: () => void
     onClose: () => void
   } = $props()
 
@@ -78,6 +80,7 @@
       out.push({ id: 'set:push:off', title: 'Turn off notifications on this device', section: 'Settings', keywords: 'push alerts' })
     }
     out.push({ id: 'set:identities', title: 'Identities and signatures', section: 'Settings', keywords: 'from address alias signature catch-all' })
+    out.push({ id: 'set:tokens', title: 'API tokens', section: 'Settings', keywords: 'developer cli agent api key' })
     out.push({ id: 'set:sidebar', title: ctx.sidebarOpen ? 'Hide sidebar' : 'Show sidebar', section: 'Settings', hint: '[', keywords: 'folders' })
     if (!ctx.narrow) {
       for (const [m, label] of MODES) {
@@ -143,6 +146,7 @@
       setTheme(b as Theme)
     } else if (a === 'push') void (b === 'on' ? enablePush() : b === 'off' ? disablePush() : testPush())
     else if (a === 'identities') onIdentities()
+    else if (a === 'tokens') onTokens()
     else if (a === 'sidebar') onSidebar()
     else if (a === 'mode') onMode(b as ReaderMode)
   }

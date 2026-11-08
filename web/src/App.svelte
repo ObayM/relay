@@ -55,6 +55,7 @@
   let gotoOpen = $state(false)
   let sheetOpen = $state(false)
   let identitiesOpen = $state(false)
+  let tokensOpen = $state(false)
   let paletteCtx = $state<Ctx | null>(null)
   const matcher = createMatcher()
 
@@ -292,7 +293,7 @@
 
   function onKey(e: KeyboardEvent) {
     const t = e.target as HTMLElement
-    const overlay = moveIds || snoozeIds || deleteIds || gotoOpen || sheetOpen || identitiesOpen
+    const overlay = moveIds || snoozeIds || deleteIds || gotoOpen || sheetOpen || identitiesOpen || tokensOpen
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.key === 'k' || e.key === 'p')) {
       // In the composer body Ctrl+K inserts a link.
       if (overlay || e.defaultPrevented || t.closest('[contenteditable="true"]')) return
@@ -503,8 +504,15 @@
         onSidebar={toggleSidebar}
         onMode={setMode}
         onIdentities={() => (identitiesOpen = true)}
+        onTokens={() => (tokensOpen = true)}
         onClose={() => (paletteCtx = null)}
       />
+    {/await}
+  {/if}
+
+  {#if tokensOpen}
+    {#await import('./ui/Tokens.svelte') then { default: Tokens }}
+      <Tokens onClose={() => (tokensOpen = false)} />
     {/await}
   {/if}
 
