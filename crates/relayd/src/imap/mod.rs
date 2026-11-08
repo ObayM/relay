@@ -39,6 +39,8 @@ pub enum Job {
     Expunge { path: String, uid: u32 },
     /// Sets a flag bit locally and its IMAP flag on the server (\Answered, $Forwarded after a send).
     Flag { message_id: i64, bit: i64, flag: &'static str },
+    /// Re-LIST folders, creating the sorting folders that are switched on.
+    Discover,
 }
 
 #[derive(Default)]
@@ -89,6 +91,7 @@ struct Queue {
     ops: bool,
     want: Vec<i64>,
     folders: BTreeSet<i64>,
+    discover: bool,
 }
 
 impl Queue {
@@ -98,13 +101,14 @@ impl Queue {
                 self.folders.insert(id);
             }
             Job::Ops => self.ops = true,
+            Job::Discover => self.discover = true,
             Job::Bodies(ids) => self.want.extend(ids),
             j @ (Job::Fetch { .. } | Job::Append { .. } | Job::Expunge { .. } | Job::Flag { .. }) => self.direct.push(j),
         }
     }
 
     fn is_empty(&self) -> bool {
-        self.direct.is_empty() && !self.ops && self.want.is_empty() && self.folders.is_empty()
+        self.direct.is_empty() && !self.ops && self.want.is_empty() && self.folders.is_empty() && !self.discover
     }
 }
 
@@ -212,6 +216,9 @@ async fn run_queue(w: &mut sync::Worker, q: &mut Queue, events: &broadcast::Send
                 _ => {}
             }
         }
+    } else if q.discover {
+        q.discover = false;
+        w.discover().await?;
     } else if q.ops {
         q.ops = false;
         ops::run(w, events).await?;

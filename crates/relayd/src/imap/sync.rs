@@ -53,6 +53,15 @@ impl Worker {
             tracing::info!("created the Snoozed folder");
             names = self.s.list(Some(""), Some("*")).await?.try_collect().await?;
         }
+        let want = crate::sorting::wanted_folders(&self.db);
+        let missing: Vec<&str> = want.iter().copied().filter(|w| !names.iter().any(|n| n.name().eq_ignore_ascii_case(w))).collect();
+        for path in &missing {
+            self.s.create(path).await.with_context(|| format!("creating the {path} folder"))?;
+            tracing::info!(path, "created folder");
+        }
+        if !missing.is_empty() {
+            names = self.s.list(Some(""), Some("*")).await?.try_collect().await?;
+        }
         let conn = self.db.mail();
         let tx = conn.unchecked_transaction()?;
         let mut seen = BTreeSet::new();
@@ -464,6 +473,12 @@ fn role_of(path: &str, attrs: &[String]) -> Option<&'static str> {
         Some("archive")
     } else if n == "snoozed" {
         Some("snoozed")
+    } else if n == "screener" {
+        Some("screener")
+    } else if n == "feed" {
+        Some("feed")
+    } else if n == "paper trail" {
+        Some("papertrail")
     } else {
         None
     }

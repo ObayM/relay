@@ -60,7 +60,7 @@ pub fn rebuild(mail: &Connection, mine: &[String]) -> Result<usize> {
     }
     let mut q = mail.prepare(
         "SELECT lower(m.from_addr), m.from_name, COALESCE(m.date, 0) FROM messages m JOIN folders f ON f.id = m.folder_id
-         WHERE COALESCE(f.role, '') NOT IN ('sent', 'drafts', 'spam', 'trash') AND COALESCE(m.is_bulk, 0) = 0 AND m.from_addr IS NOT NULL",
+         WHERE COALESCE(f.role, '') NOT IN ('sent', 'drafts', 'spam', 'trash', 'screener') AND COALESCE(m.is_bulk, 0) = 0 AND m.from_addr IS NOT NULL",
     )?;
     let mut rows = q.query([])?;
     while let Some(r) = rows.next()? {

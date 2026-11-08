@@ -38,6 +38,8 @@ export const SHORTCUTS = [
   { id: 'forward', label: 'Forward', group: 'Act on threads', keys: ['f'], needs: 'thread', palette: true },
   { id: 'undo', label: 'Undo last action', group: 'Act on threads', keys: ['z'], palette: true },
   { id: 'snooze', label: 'Snooze', group: 'Act on threads', keys: ['b'], needs: 'target', palette: true },
+  { id: 'screen_in', label: 'Screener: let the sender in', group: 'Act on threads', keys: ['y'], needs: 'thread' },
+  { id: 'screen_out', label: 'Screener: screen the sender out', group: 'Act on threads', keys: ['Shift+N'], needs: 'thread' },
 
   { id: 'select', label: 'Select row', group: 'Select', keys: ['x'] },
   { id: 'extend', label: 'Extend selection to here', group: 'Select', keys: ['Shift+X'] },

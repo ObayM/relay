@@ -23,6 +23,7 @@ use super::AppState;
         (name = "unsubscribe", description = "Unsubscribe from mailing lists."),
         (name = "tokens", description = "The current caller and API tokens."),
         (name = "hooks", description = "Rules from hooks.toml, their runs, and test runs."),
+        (name = "sorting", description = "Screener, Feed, Paper Trail and rules for new mail."),
         (name = "sync", description = "Snapshot, change log and the live WebSocket."),
     ),
     components(schemas(ClientMsg, ServerMsg)),

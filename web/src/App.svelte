@@ -22,6 +22,7 @@
   import { redirectToLogin, store } from './lib/store'
   import type { FolderRow, SyncStatus } from './lib/types'
   import { showToast, toast, undo } from './lib/undo.svelte'
+  import { folderName } from './ui/folderIcon'
   import Confirm from './ui/Confirm.svelte'
   import FolderPicker from './ui/FolderPicker.svelte'
   import PhoneBar from './ui/PhoneBar.svelte'
@@ -57,6 +58,7 @@
   let sheetOpen = $state(false)
   let identitiesOpen = $state(false)
   let tokensOpen = $state(false)
+  let rulesFor = $state<string | null | undefined>(undefined)
   let hooksOpen = $state(false)
   let paletteCtx = $state<Ctx | null>(null)
   const matcher = createMatcher()
@@ -87,6 +89,7 @@
   backable(() => identitiesOpen, () => (identitiesOpen = false))
   backable(() => tokensOpen, () => (tokensOpen = false))
   backable(() => hooksOpen, () => (hooksOpen = false))
+  backable(() => rulesFor !== undefined, () => (rulesFor = undefined))
   backable(() => !!moveIds, () => (moveIds = null))
   backable(() => !!snoozeIds, () => (snoozeIds = null))
   backable(() => !!deleteIds, () => (deleteIds = null))
@@ -309,11 +312,32 @@
         if (!toast.current) showToast(ok ? 'Up to date' : 'Offline: showing saved mail', { ms: 1500, kind: ok ? 'done' : 'offline' })
       }),
     help: () => (sheetOpen = true),
+    screen_in: () => reader?.screen('inbox') ?? false,
+    screen_out: () => reader?.screen('out') ?? false,
+  }
+
+  const SCREENED: Record<string, string> = { inbox: 'Inbox', feed: 'Feed', papertrail: 'Paper Trail' }
+
+  function screened(to: string, addr: string, moved: number) {
+    if (route.thread != null) list?.drop([route.thread])
+    void store.refresh(folderId)
+    const more = moved > 1 ? ` (${moved} conversations)` : ''
+    showToast(to === 'out' ? `Screened out ${addr}${more}` : `${addr} goes to ${SCREENED[to]} from now on${more}`, { ms: 3500 })
+  }
+
+  function ruleSaved(r: { action: string; target: string | null }, alsoMove: boolean) {
+    const id = route.thread
+    if (!alsoMove || id == null) return showToast('Rule saved', { ms: 2000 })
+    const role = r.action === 'inbox' || r.action === 'feed' || r.action === 'papertrail' ? r.action : null
+    const to = role ? folders.find((f) => f.role === role) : r.action === 'folder' ? folders.find((f) => f.path === r.target) : undefined
+    if (to) cur?.act('move', { ids: [id], folderId: to.id, name: folderName(to) })
+    else if (['archive', 'trash', 'read', 'star'].includes(r.action)) cur?.act(r.action, { ids: [id] })
+    else showToast('Rule saved', { ms: 2000 })
   }
 
   function onKey(e: KeyboardEvent) {
     const t = e.target as HTMLElement
-    const overlay = moveIds || snoozeIds || deleteIds || gotoOpen || sheetOpen || identitiesOpen || tokensOpen || hooksOpen
+    const overlay = moveIds || snoozeIds || deleteIds || gotoOpen || sheetOpen || identitiesOpen || tokensOpen || hooksOpen || rulesFor !== undefined
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.key === 'k' || e.key === 'p')) {
       // In the composer body Ctrl+K inserts a link.
       if (overlay || e.defaultPrevented || t.closest('[contenteditable="true"]')) return
@@ -471,6 +495,8 @@
             onAct={(op) => cur?.act(op, { ids: [route.thread!] })}
             onMove={() => askMove([route.thread!])}
             onDelete={() => (deleteIds = [route.thread!])}
+            onScreened={screened}
+            onSortSender={(a) => (rulesFor = a)}
           />
         </div>
       </div>
@@ -526,6 +552,7 @@
         onIdentities={() => (identitiesOpen = true)}
         onTokens={() => (tokensOpen = true)}
         onHooks={() => (hooksOpen = true)}
+        onRules={() => (rulesFor = null)}
         onClose={() => (paletteCtx = null)}
       />
     {/await}
@@ -534,6 +561,12 @@
   {#if hooksOpen}
     {#await import('./ui/Hooks.svelte') then { default: Hooks }}
       <Hooks onClose={() => (hooksOpen = false)} />
+    {/await}
+  {/if}
+
+  {#if rulesFor !== undefined}
+    {#await import('./ui/Rules.svelte') then { default: Rules }}
+      <Rules {folders} seed={rulesFor} onClose={() => (rulesFor = undefined)} onSaved={ruleSaved} />
     {/await}
   {/if}
 

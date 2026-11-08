@@ -380,6 +380,11 @@
     })
   }
 
+  /** Rows the server already moved: drop them and open the next one. */
+  export function drop(ids: number[]) {
+    removeRows(new Set(ids))
+  }
+
   export const selectionCount = () => selected.size
 
   export function clearSelection() {

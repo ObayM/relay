@@ -115,7 +115,7 @@ pub struct MsgFacts {
 }
 
 /// `*` and `?` wildcards, case-insensitive.
-fn glob(pat: &str, s: &str) -> bool {
+pub fn glob(pat: &str, s: &str) -> bool {
     let (p, s): (Vec<char>, Vec<char>) = (pat.to_lowercase().chars().collect(), s.to_lowercase().chars().collect());
     let (mut i, mut j, mut star, mut mark) = (0, 0, None, 0);
     while j < s.len() {

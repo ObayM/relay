@@ -32,6 +32,7 @@
     onIdentities,
     onTokens,
     onHooks,
+    onRules,
     onClose,
   }: {
     ctx: Ctx
@@ -43,6 +44,7 @@
     onIdentities: () => void
     onTokens: () => void
     onHooks: () => void
+    onRules: () => void
     onClose: () => void
   } = $props()
 
@@ -82,6 +84,7 @@
       out.push({ id: 'set:push:off', title: 'Turn off notifications on this device', section: 'Settings', keywords: 'push alerts' })
     }
     out.push({ id: 'set:identities', title: 'Identities and signatures', section: 'Settings', keywords: 'from address alias signature catch-all' })
+    out.push({ id: 'set:rules', title: 'Sorting and rules', section: 'Settings', keywords: 'screener feed paper trail filter rule newsletter receipt' })
     out.push({ id: 'set:tokens', title: 'API tokens', section: 'Settings', keywords: 'developer cli agent api key' })
     out.push({ id: 'set:hooks', title: 'Hooks and recent runs', section: 'Settings', keywords: 'developer automation webhook exec script log' })
     out.push({ id: 'set:sidebar', title: ctx.sidebarOpen ? 'Hide sidebar' : 'Show sidebar', section: 'Settings', hint: '[', keywords: 'folders' })
@@ -151,6 +154,7 @@
     else if (a === 'identities') onIdentities()
     else if (a === 'tokens') onTokens()
     else if (a === 'hooks') onHooks()
+    else if (a === 'rules') onRules()
     else if (a === 'sidebar') onSidebar()
     else if (a === 'mode') onMode(b as ReaderMode)
   }

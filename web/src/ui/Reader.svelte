@@ -13,7 +13,7 @@
   import Star from '@lucide/svelte/icons/star'
   import Trash from '@lucide/svelte/icons/trash'
   import { tick as nextTick, untrack } from 'svelte'
-  import { compose, openReply } from '../lib/compose.svelte'
+  import { compose, openReply, reason, request } from '../lib/compose.svelte'
   import { addRule } from '../lib/images'
   import { printDoc, printFrame } from '../lib/print'
   import { flags, type MessageHeader } from '../lib/proto'
@@ -21,7 +21,7 @@
   import { shortName } from '../lib/senders'
   import { store } from '../lib/store'
   import { swipe, SWIPE_STEP, type FrameTouch } from '../lib/swipe'
-  import { perform } from '../lib/undo.svelte'
+  import { perform, showToast } from '../lib/undo.svelte'
   import type { ThreadView } from '../lib/types'
   import Message from './Message.svelte'
 
@@ -40,6 +40,8 @@
     onAct,
     onMove,
     onDelete,
+    onScreened,
+    onSortSender,
   }: {
     inline: boolean
     threadId: number
@@ -53,7 +55,11 @@
     onAct: (op: string) => void
     onMove: () => void
     onDelete: () => void
+    onScreened: (to: Screen, addr: string, moved: number) => void
+    onSortSender: (addr: string) => void
   } = $props()
+
+  type Screen = 'inbox' | 'feed' | 'papertrail' | 'out'
 
   type Seg = { kind: 'msg'; m: MessageHeader } | { kind: 'fold'; ids: number[] }
 
@@ -190,6 +196,25 @@
   const starred = $derived(!!view?.thread.starred)
   const junk = $derived(folderRole === 'spam')
   const lastId = $derived(view?.messages[view.messages.length - 1]?.id)
+  const sender = $derived([...(view?.messages ?? [])].reverse().find((m) => m.from && m.from.addr.toLowerCase() !== me.toLowerCase())?.from ?? null)
+  let screening = $state(false)
+
+  /** Screener decision for this thread's sender. Returns false when there's nothing to decide. */
+  export function screen(to: Screen): boolean {
+    if (folderRole !== 'screener' || !sender) return false
+    if (screening) return true
+    screening = true
+    const addr = sender.addr
+    void request('POST', '/api/v1/screener', { addr, to })
+      .then(async (r) => {
+        if (!r.ok) return showToast(await reason(r), { error: true })
+        const { moved } = (await r.json()) as { moved: number }
+        onScreened(to, addr, moved)
+      })
+      .catch(() => showToast('You’re offline', { error: true }))
+      .finally(() => (screening = false))
+    return true
+  }
 
   function pick(op: string) {
     menu = false
@@ -257,6 +282,18 @@
             </button>
           {/if}
           <button class="popmenu-item" role="menuitem" onclick={() => pick('unread')}>Mark unread</button>
+          {#if sender}
+            <button
+              class="popmenu-item"
+              role="menuitem"
+              onclick={() => {
+                menu = false
+                onSortSender(sender.addr)
+              }}
+            >
+              Sort this sender…
+            </button>
+          {/if}
           <button class="popmenu-item" role="menuitem" onclick={print}>Print</button>
           {#if lastId != null}
             <a class="popmenu-item" role="menuitem" href="/api/v1/messages/{lastId}/raw" download onclick={() => (menu = false)}>Download .eml</a>
@@ -303,6 +340,17 @@
     ontouchend={(e) => touch(e, 'end')}
     ontouchcancel={(e) => touch(e, 'end')}
   >
+    {#if view && folderRole === 'screener' && sender}
+      <div class="screener" role="group" aria-label="Screener">
+        <p><strong>{sender.name || sender.addr}</strong>{#if sender.name}{' '}<span class="addr">{sender.addr}</span>{/if} wants to email you.</p>
+        <div class="choices">
+          <button class="btn primary sm" disabled={screening} onclick={() => screen('inbox')} title="Let in (y)">Let in</button>
+          <button class="btn sm" disabled={screening} onclick={() => screen('feed')}>Feed</button>
+          <button class="btn sm" disabled={screening} onclick={() => screen('papertrail')}>Paper Trail</button>
+          <button class="btn ghost sm" disabled={screening} onclick={() => screen('out')} title="Screen out (Shift+N)">Screen out</button>
+        </div>
+      </div>
+    {/if}
     {#if view}
       <h2>{view.thread.subject || '(no subject)'}</h2>
       <p class="people">{people}</p>
@@ -389,6 +437,32 @@
   }
   .more {
     position: relative;
+  }
+  .screener {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 16px;
+    margin: 0 0 16px;
+    padding: 12px 14px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--hover);
+  }
+  .screener p {
+    flex: 1 1 240px;
+    min-width: 0;
+    margin: 0;
+    font-size: 14px;
+    overflow-wrap: anywhere;
+  }
+  .screener .addr {
+    color: var(--text-2);
+  }
+  .choices {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
   }
   .menu {
     top: 36px;

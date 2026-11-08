@@ -2,6 +2,7 @@ pub mod auth;
 mod compose;
 mod docs;
 mod hooks;
+mod sorting;
 mod identities;
 mod push;
 mod tokens;
@@ -116,6 +117,7 @@ fn api() -> OpenApiRouter<Arc<AppState>> {
         .merge(unsubscribe::routes())
         .merge(tokens::routes())
         .merge(hooks::routes())
+        .merge(sorting::routes())
         .fallback(|| async { AppError::not_found() })
 }
 
