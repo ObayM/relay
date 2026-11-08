@@ -1,5 +1,5 @@
 import sqlite3InitModule, { type Database, type Sqlite3Static } from '@sqlite.org/sqlite-wasm'
-import type { BucketRange, WorkerEvent } from '../lib/types'
+import type { ActRequest, BucketRange, WorkerEvent } from '../lib/types'
 import { MailDb } from './mail'
 import { Sync } from './sync'
 
@@ -48,6 +48,8 @@ const handlers: Record<string, (...a: any[]) => unknown> = {
   threadIndex: (folder: number, id: number) => mail.threadIndex(folder, id),
   threadIdsAround: (folder: number, index: number, before: number, after: number) =>
     mail.threadIdsAround(folder, index, before, after),
+  threadIds: (folder: number, unreadOnly: boolean) => mail.threadIds(folder, unreadOnly),
+  act: (req: ActRequest) => sync.act(req),
   thread: (id: number) => mail.thread(id),
   body: (id: number) => sync.body(id),
   prefetchThreads: (ids: number[]) => sync.prefetchThreads(ids),

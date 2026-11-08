@@ -42,7 +42,21 @@ export interface GroupCount {
   count: number
 }
 
+export interface ActRequest {
+  op: string
+  thread_ids?: number[]
+  message_ids?: number[]
+  folder_id?: number | null
+  args?: { folder_id?: number | null }
+}
+
+export interface ActResult {
+  opId: string
+  inverse: ActRequest[]
+}
+
 export type WorkerEvent =
   | ({ ev: 'inval' } & Invalidation)
   | ({ ev: 'status' } & SyncStatus)
+  | { ev: 'toast'; text: string }
   | { ev: 'unauth' }

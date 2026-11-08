@@ -1,16 +1,24 @@
 <script lang="ts">
   import AppWindow from '@lucide/svelte/icons/app-window'
+  import Archive from '@lucide/svelte/icons/archive'
   import ArrowLeft from '@lucide/svelte/icons/arrow-left'
   import ChevronDown from '@lucide/svelte/icons/chevron-down'
   import ChevronUp from '@lucide/svelte/icons/chevron-up'
+  import Ellipsis from '@lucide/svelte/icons/ellipsis'
+  import FolderInput from '@lucide/svelte/icons/folder-input'
   import Maximize2 from '@lucide/svelte/icons/maximize-2'
   import PanelRight from '@lucide/svelte/icons/panel-right'
+  import ShieldAlert from '@lucide/svelte/icons/shield-alert'
+  import ShieldCheck from '@lucide/svelte/icons/shield-check'
+  import Star from '@lucide/svelte/icons/star'
+  import Trash from '@lucide/svelte/icons/trash'
   import { untrack } from 'svelte'
   import { addRule } from '../lib/images'
   import { flags, type MessageHeader } from '../lib/proto'
   import type { ReaderMode } from '../lib/prefs'
   import { shortName } from '../lib/senders'
   import { store } from '../lib/store'
+  import { perform } from '../lib/undo.svelte'
   import type { ThreadView } from '../lib/types'
   import Message from './Message.svelte'
 
@@ -21,17 +29,25 @@
     mode,
     narrow,
     me,
+    folderRole,
     onMode,
     onClose,
     onStep,
+    onAct,
+    onMove,
+    onDelete,
   }: {
     threadId: number
     mode: ReaderMode
     narrow: boolean
     me: string
+    folderRole: string | null
     onMode: (m: ReaderMode) => void
     onClose: () => void
     onStep: (delta: number) => void
+    onAct: (op: string) => void
+    onMove: () => void
+    onDelete: () => void
   } = $props()
 
   type Seg = { kind: 'msg'; m: MessageHeader } | { kind: 'fold'; ids: number[] }
@@ -43,6 +59,7 @@
   let tick = $state(0)
   let rules = $state({ addrs: [] as string[], domains: [] as string[] })
   let hoverUrl = $state<string | null>(null)
+  let menu = $state(false)
   let scroller: HTMLDivElement
 
   async function load(id: number, fresh: boolean) {
@@ -55,6 +72,7 @@
     }
     view = v
     if (!v) return
+    if (fresh && v.messages.some((m) => !(m.flags & flags.SEEN))) void perform({ op: 'read', thread_ids: [id] }, '', true)
     const last = v.messages[v.messages.length - 1]
     const next = new Set(expanded)
     for (const m of v.messages) {
@@ -114,6 +132,15 @@
     return out
   })
 
+  const starred = $derived(!!view?.thread.starred)
+  const junk = $derived(folderRole === 'spam')
+  const lastId = $derived(view?.messages[view.messages.length - 1]?.id)
+
+  function pick(op: string) {
+    menu = false
+    onAct(op)
+  }
+
   const people = $derived(
     view
       ? [...new Map(view.thread.participants.map((a) => [a.addr.toLowerCase(), shortName(a, me)])).values()].join(', ')
@@ -131,6 +158,60 @@
   <header class="bar">
     <button class="icon" onclick={onClose} aria-label="Back to list" title="Back (u)"><ArrowLeft size={18} strokeWidth={1.5} /></button>
     <span class="grow"></span>
+    <button class="icon" onclick={() => onAct('archive')} disabled={folderRole === 'archive'} aria-label="Archive" title="Archive (e)">
+      <Archive size={18} strokeWidth={1.5} />
+    </button>
+    <button class="icon" onclick={() => onAct('trash')} disabled={folderRole === 'trash'} aria-label="Trash" title="Trash (#)">
+      <Trash size={18} strokeWidth={1.5} />
+    </button>
+    {#if !narrow}
+      <button class="icon" onclick={() => onAct(junk ? 'not_spam' : 'spam')} aria-label={junk ? 'Not spam' : 'Spam'} title={junk ? 'Not spam (!)' : 'Spam (!)'}>
+        {#if junk}<ShieldCheck size={18} strokeWidth={1.5} />{:else}<ShieldAlert size={18} strokeWidth={1.5} />{/if}
+      </button>
+    {/if}
+    <button class="icon" onclick={() => onAct(starred ? 'unstar' : 'star')} aria-label={starred ? 'Unstar' : 'Star'} title="Star (s)">
+      <Star size={18} strokeWidth={1.5} class={starred ? 'star' : ''} />
+    </button>
+    {#if !narrow}
+      <button class="icon" onclick={onMove} aria-label="Move" title="Move (v)"><FolderInput size={18} strokeWidth={1.5} /></button>
+    {/if}
+    <div class="more">
+      <button class="icon" onclick={() => (menu = !menu)} aria-label="More" aria-expanded={menu} title="More"><Ellipsis size={18} strokeWidth={1.5} /></button>
+      {#if menu}
+        <button class="scrim" aria-label="Close menu" onclick={() => (menu = false)}></button>
+        <div class="menu" role="menu">
+          {#if narrow}
+            <button role="menuitem" onclick={() => pick(junk ? 'not_spam' : 'spam')}>{junk ? 'Not spam' : 'Spam'}</button>
+            <button
+              role="menuitem"
+              onclick={() => {
+                menu = false
+                onMove()
+              }}
+            >
+              Move to…
+            </button>
+          {/if}
+          <button role="menuitem" onclick={() => pick('unread')}>Mark unread</button>
+          {#if lastId != null}
+            <a role="menuitem" href="/api/v1/messages/{lastId}/raw" download onclick={() => (menu = false)}>Download .eml</a>
+          {/if}
+          {#if folderRole === 'trash' || folderRole === 'spam'}
+            <button
+              role="menuitem"
+              class="danger"
+              onclick={() => {
+                menu = false
+                onDelete()
+              }}
+            >
+              Delete forever
+            </button>
+          {/if}
+        </div>
+      {/if}
+    </div>
+    <span class="sep"></span>
     {#if !narrow}
       <div class="modes" role="group" aria-label="Reader layout">
         {#each modes as md (md.id)}
@@ -140,8 +221,10 @@
         {/each}
       </div>
     {/if}
-    <button class="icon" onclick={() => onStep(-1)} aria-label="Previous thread" title="Previous (k)"><ChevronUp size={18} strokeWidth={1.5} /></button>
-    <button class="icon" onclick={() => onStep(1)} aria-label="Next thread" title="Next (j)"><ChevronDown size={18} strokeWidth={1.5} /></button>
+    {#if !narrow}
+      <button class="icon" onclick={() => onStep(-1)} aria-label="Previous thread" title="Previous (k)"><ChevronUp size={18} strokeWidth={1.5} /></button>
+      <button class="icon" onclick={() => onStep(1)} aria-label="Next thread" title="Next (j)"><ChevronDown size={18} strokeWidth={1.5} /></button>
+    {/if}
   </header>
 
   <div class="scroll" bind:this={scroller}>
@@ -206,9 +289,71 @@
     border-radius: var(--radius);
     color: var(--text-2);
   }
-  .icon:hover {
+  .icon:hover:not(:disabled) {
     background: var(--hover);
     color: var(--text);
+  }
+  .icon:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+  .icon :global(.star) {
+    color: var(--star);
+    fill: var(--star);
+  }
+  .sep {
+    width: 8px;
+  }
+  .more {
+    position: relative;
+  }
+  .scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    cursor: default;
+  }
+  .menu {
+    position: absolute;
+    top: 36px;
+    right: 0;
+    z-index: 41;
+    min-width: 180px;
+    padding: 4px;
+    border-radius: var(--radius-lg);
+    background: var(--bg);
+    box-shadow: var(--shadow);
+  }
+  .menu > :is(button, a) {
+    display: block;
+    width: 100%;
+    padding: 6px 10px;
+    border-radius: var(--radius);
+    text-align: left;
+    color: var(--text);
+    text-decoration: none;
+  }
+  .menu > :is(button, a):hover {
+    background: var(--hover);
+  }
+  .menu .danger {
+    color: var(--danger);
+  }
+  @media (max-width: 899px) {
+    .icon {
+      width: 44px;
+      height: 44px;
+    }
+    .bar {
+      height: 52px;
+      gap: 0;
+    }
+    .menu {
+      top: 48px;
+    }
+    .menu > :is(button, a) {
+      padding: 12px 10px;
+    }
   }
   .icon.on {
     background: var(--selected);

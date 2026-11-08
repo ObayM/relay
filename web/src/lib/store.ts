@@ -1,6 +1,6 @@
 import type { Body } from './proto'
 import type { AllowRules } from './images'
-import type { BucketRange, FolderRow, GroupCount, Invalidation, SyncStatus, ThreadRow, ThreadView, WorkerEvent } from './types'
+import type { ActRequest, ActResult, BucketRange, FolderRow, GroupCount, Invalidation, SyncStatus, ThreadRow, ThreadView, WorkerEvent } from './types'
 
 export type LockState = 'pending' | 'owner' | 'other' | 'lost'
 
@@ -23,6 +23,7 @@ export class Store {
   private ready = deferred()
   private invSubs = new Set<(i: Inval) => void>()
   private statusSubs = new Set<(s: SyncStatus) => void>()
+  private toastSubs = new Set<(text: string) => void>()
   private lockSubs = new Set<(s: LockState) => void>()
   private acc: Inval | null = null
   private frame = 0
@@ -111,7 +112,8 @@ export class Store {
     else if (d.ev === 'status') {
       this.status = { state: d.state, progress: d.progress, persistent: d.persistent }
       this.statusSubs.forEach((cb) => cb(this.status))
-    } else if (d.ev === 'unauth') redirectToLogin()
+    } else if (d.ev === 'toast') this.toastSubs.forEach((cb) => cb(d.text))
+    else if (d.ev === 'unauth') redirectToLogin()
   }
 
   private queueInval(i: Invalidation) {
@@ -138,6 +140,11 @@ export class Store {
     return () => this.statusSubs.delete(cb)
   }
 
+  onToast(cb: (text: string) => void): () => void {
+    this.toastSubs.add(cb)
+    return () => this.toastSubs.delete(cb)
+  }
+
   onLock(cb: (s: LockState) => void): () => void {
     this.lockSubs.add(cb)
     return () => this.lockSubs.delete(cb)
@@ -157,6 +164,14 @@ export class Store {
 
   threadIndex(folder: number, id: number) {
     return this.call<number>('threadIndex', folder, id)
+  }
+
+  threadIds(folder: number, unreadOnly: boolean) {
+    return this.call<number[]>('threadIds', folder, unreadOnly)
+  }
+
+  act(req: ActRequest) {
+    return this.call<ActResult | null>('act', req)
   }
 
   thread(id: number) {

@@ -1,32 +1,15 @@
 import type { Database, PreparedStatement, SqlValue } from '@sqlite.org/sqlite-wasm'
 import type { Body, Change, Folder, MessageHeader, Snapshot, Thread } from '../lib/proto'
-import type { BucketRange, FolderRow, GroupCount, Invalidation, ThreadRow, ThreadView } from '../lib/types'
+import type { ActRequest, BucketRange, FolderRow, GroupCount, Invalidation, ThreadRow, ThreadView } from '../lib/types'
+import { Inv } from './inv'
+import { act, rebase, rollback } from './ops'
 import { migrate } from './schema'
 
-type Row = Record<string, SqlValue>
+export type Row = Record<string, SqlValue>
 type Binds = SqlValue[]
 
 const MAIL_TABLES = ['folders', 'threads', 'thread_folders', 'messages', 'bodies']
 const TOUCH_AFTER_MS = 60_000
-
-class Inv {
-  tables = new Set<string>()
-  threadIds = new Set<number>()
-  folderIds = new Set<number>()
-
-  table(...t: string[]) {
-    for (const x of t) this.tables.add(x)
-  }
-  thread(id: number | null | undefined) {
-    if (id != null) this.threadIds.add(id)
-  }
-  folder(id: number | null | undefined) {
-    if (id != null) this.folderIds.add(id)
-  }
-  out(): Invalidation {
-    return { tables: [...this.tables], threadIds: [...this.threadIds], folderIds: [...this.folderIds] }
-  }
-}
 
 function threadRow(r: Row): ThreadRow {
   return {
@@ -70,7 +53,7 @@ export class MailDb {
     return s
   }
 
-  private run(sql: string, binds: Binds = []) {
+  run(sql: string, binds: Binds = []) {
     const s = this.stmt(sql)
     try {
       if (binds.length) s.bind(binds)
@@ -80,7 +63,7 @@ export class MailDb {
     }
   }
 
-  private all(sql: string, binds: Binds = []): Row[] {
+  all(sql: string, binds: Binds = []): Row[] {
     const s = this.stmt(sql)
     const out: Row[] = []
     try {
@@ -92,11 +75,11 @@ export class MailDb {
     return out
   }
 
-  private one(sql: string, binds: Binds = []): Row | undefined {
+  one(sql: string, binds: Binds = []): Row | undefined {
     return this.all(sql, binds)[0]
   }
 
-  private ids(sql: string, binds: Binds = []): number[] {
+  ids(sql: string, binds: Binds = []): number[] {
     return this.all(sql, binds).map((r) => r.id as number)
   }
 
@@ -111,6 +94,34 @@ export class MailDb {
   cursor(): number | null {
     const c = this.getMeta('cursor')
     return c == null ? null : Number(c)
+  }
+
+  confirm(cursor: number, opIds: string[]) {
+    this.run('delete from pending_ops where seq > 0 and seq <= ?', [cursor])
+    for (const id of opIds) this.run('delete from pending_ops where op_id = ?', [id])
+  }
+
+  act(req: ActRequest) {
+    return act(this, req)
+  }
+
+  nextOp(): { opId: string; request: string } | null {
+    const r = this.one("select op_id, request from pending_ops where status = 'queued' order by rowid limit 1")
+    return r ? { opId: r.op_id as string, request: r.request as string } : null
+  }
+
+  markSent(opId: string, seq: number) {
+    this.run("update pending_ops set status = 'sent', seq = ? where op_id = ?", [seq, opId])
+    const cursor = this.cursor()
+    if (cursor != null) this.confirm(cursor, [])
+  }
+
+  dropOp(opId: string) {
+    this.run('delete from pending_ops where op_id = ?', [opId])
+  }
+
+  rollback(opId: string): Invalidation {
+    return rollback(this, opId)
   }
 
   wipe(): Invalidation {
@@ -183,12 +194,23 @@ export class MailDb {
       for (const f of snap.folders) this.putFolder(f)
       for (const t of snap.threads) this.putThread(t, inv, false)
       for (const m of snap.messages) this.putMessage(m)
+      rebase(this, inv)
     })
     inv.threadIds.clear()
     return inv.out()
   }
 
-  applyChanges(items: Change[], cursor: number): Invalidation {
+  finishSnapshot(cursor: number): Invalidation {
+    const inv = new Inv()
+    this.db.transaction(() => {
+      this.setMeta('cursor', String(cursor))
+      this.confirm(cursor, [])
+      rebase(this, inv)
+    })
+    return inv.out()
+  }
+
+  applyChanges(items: Change[], cursor: number, confirmed: string[] = []): Invalidation {
     const inv = new Inv()
     this.db.transaction(() => {
       for (const c of items) {
@@ -238,6 +260,8 @@ export class MailDb {
         }
       }
       this.setMeta('cursor', String(cursor))
+      this.confirm(cursor, confirmed)
+      rebase(this, inv)
     })
     return inv.out()
   }
@@ -327,6 +351,14 @@ export class MailDb {
     )
     const counts = new Map(rows.map((r) => [r.k as string, r.n as number]))
     return ranges.map((r) => ({ key: r.key, count: counts.get(r.key) ?? 0 }))
+  }
+
+  threadIds(folder: number, unreadOnly: boolean): number[] {
+    return this.ids(
+      `select thread_id as id from thread_folders where folder_id = ? ${unreadOnly ? 'and unread > 0' : ''}
+       order by sort_date desc, thread_id desc`,
+      [folder],
+    )
   }
 
   threadIndex(folder: number, id: number): number {

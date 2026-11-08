@@ -1,6 +1,18 @@
 import type { Database } from '@sqlite.org/sqlite-wasm'
 
-export const SCHEMA_VERSION = 1
+export const SCHEMA_VERSION = 2
+
+const PENDING_OPS = `
+create table pending_ops(
+  op_id text primary key,
+  op text not null,
+  request text not null,
+  effect text not null,
+  status text not null,
+  seq integer not null default 0,
+  created_at integer not null
+);
+`
 
 const SCHEMA = `
 create table meta(key text primary key, value text);
@@ -57,23 +69,24 @@ create table bodies(
   parts text not null
 );
 create index bodies_lru on bodies(last_access);
-
-create table pending_ops(
-  op_id text primary key,
-  seq integer not null,
-  op text not null,
-  payload text not null,
-  created_at integer not null
-);
 `
 
 export function migrate(db: Database): void {
   const version = db.selectValue('pragma user_version') as number
   if (version === SCHEMA_VERSION) return
+  if (version === 1) {
+    db.transaction(() => {
+      db.exec('drop table if exists pending_ops')
+      db.exec(PENDING_OPS)
+      db.exec(`pragma user_version = ${SCHEMA_VERSION}`)
+    })
+    return
+  }
   const tables = db.selectValues("select name from sqlite_master where type = 'table' and name not like 'sqlite_%'") as string[]
   db.transaction(() => {
     for (const t of tables) db.exec(`drop table if exists "${t}"`)
     db.exec(SCHEMA)
+    db.exec(PENDING_OPS)
     db.exec(`pragma user_version = ${SCHEMA_VERSION}`)
   })
 }

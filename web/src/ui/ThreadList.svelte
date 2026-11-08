@@ -1,8 +1,10 @@
 <script lang="ts">
-  import { untrack } from 'svelte'
+  import { tick, untrack } from 'svelte'
+  import { describe, MOVE_OPS } from '../lib/actions'
   import { bucketIndex, dateBuckets, type Bucket } from '../lib/dates'
   import { markRows } from '../lib/firstframe'
   import { store } from '../lib/store'
+  import { perform } from '../lib/undo.svelte'
   import type { ThreadRow } from '../lib/types'
   import ThreadRowView from './ThreadRow.svelte'
 
@@ -23,20 +25,24 @@
 
   let {
     folder,
+    folderRole,
     openId,
     compact,
     me,
     seed,
     empty,
     onOpen,
+    onClose,
   }: {
     folder: number | null
+    folderRole: string | null
     openId: number | null
     compact: boolean
     me: string
     seed: ThreadRow[] | null
     empty: string
     onOpen: (id: number) => void
+    onClose: () => void
   } = $props()
 
   let viewport: HTMLDivElement
@@ -47,6 +53,8 @@
   let groups = $state.raw<Group[]>([])
   let cache = $state.raw(new Map<number, ThreadRow[]>())
   let cursor = $state(-1)
+  let selected = $state.raw(new Set<number>())
+  let anchor = -1
   let gen = 0
   const pending = new Set<number>()
   let prefetchTimer: ReturnType<typeof setTimeout> | undefined
@@ -181,6 +189,8 @@
       gen++
       pending.clear()
       cursor = -1
+      selected = new Set()
+      anchor = -1
       if (viewport) {
         viewport.scrollTop = 0
         scrollTop = 0
@@ -271,6 +281,121 @@
     if (openId != null) void openAt(next)
   }
 
+  const SAME_FOLDER: Record<string, string> = { archive: 'archive', trash: 'trash', spam: 'spam', not_spam: 'inbox' }
+
+  function flip(id: number) {
+    const next = new Set(selected)
+    if (!next.delete(id)) next.add(id)
+    selected = next
+  }
+
+  function patchRows(ids: number[], op: string) {
+    const set = new Set(ids)
+    const patch: Partial<ThreadRow> =
+      op === 'star' ? { starred: true } : op === 'unstar' ? { starred: false } : op === 'read' ? { unread: false } : { unread: true }
+    cache = new Map([...cache].map(([c, rows]): [number, ThreadRow[]] => [c, rows.map((r) => (r && set.has(r.id) ? { ...r, ...patch } : r))]))
+  }
+
+  function removeRows(ids: Set<number>) {
+    gen++
+    pending.clear()
+    const buckets = dateBuckets(now)
+    const flat: [number, ThreadRow][] = []
+    for (const [c, rows] of cache) rows.forEach((r, k) => flat.push([c * CHUNK + k, r]))
+    flat.sort((a, b) => a[0] - b[0])
+    const closing = openId != null && ids.has(openId)
+    const from = closing ? (flat.find(([, r]) => r.id === openId)?.[0] ?? -1) : cursor
+    let shift = 0
+    let before = 0
+    const dec = new Map<string, number>()
+    const next = new Map<number, ThreadRow[]>()
+    for (const [i, r] of flat) {
+      if (ids.has(r.id)) {
+        shift++
+        if (i < from) before++
+        const key = buckets[bucketIndex(r.date, buckets)]?.key
+        if (key) dec.set(key, (dec.get(key) ?? 0) + 1)
+        continue
+      }
+      const j = i - shift
+      const c = Math.floor(j / CHUNK)
+      ;(next.get(c) ?? next.set(c, []).get(c)!)[j % CHUNK] = r
+    }
+    cache = next
+    groups = groups.map((g) => ({ ...g, count: g.count - (dec.get(g.key) ?? 0) })).filter((g) => g.count > 0)
+    selected = new Set([...selected].filter((id) => !ids.has(id)))
+    cursor = from < 0 ? -1 : Math.min(from - before, total - 1)
+    if (cursor >= 0) ensureVisible(cursor)
+    if (!closing) return
+    if (cursor < 0) onClose()
+    else {
+      const r = rowAt(cursor)
+      if (r) onOpen(r.id)
+      else void openAt(cursor)
+    }
+  }
+
+  export function targetIds(): number[] {
+    if (selected.size) return [...selected]
+    if (openId != null) return [openId]
+    const r = rowAt(cursor)
+    return r ? [r.id] : []
+  }
+
+  export function starOp(): 'star' | 'unstar' {
+    const rows = targetIds().map((id) => [...cache.values()].flat().find((r) => r?.id === id))
+    return rows.length && rows.every((r) => r?.starred) ? 'unstar' : 'star'
+  }
+
+  export function act(op: string, o: { ids?: number[]; folderId?: number; name?: string } = {}) {
+    if (folder == null || SAME_FOLDER[op] === folderRole || o.folderId === folder) return
+    const ids = o.ids ?? targetIds()
+    if (!ids.length) return
+    performance.mark('relay:action-start')
+    if (MOVE_OPS.has(op)) removeRows(new Set(ids))
+    else {
+      patchRows(ids, op)
+      if (!o.ids) selected = new Set()
+    }
+    const req = { op, thread_ids: ids, folder_id: folder, args: o.folderId != null ? { folder_id: o.folderId } : {} }
+    void perform(req, describe(op, ids.length, o.name)).then((ok) => {
+      if (!ok) void refresh()
+    })
+    void tick().then(() => {
+      const m = performance.measure('relay:key-to-row-gone', 'relay:action-start')
+      console.info(`[relay] key-to-row-gone ${m.duration.toFixed(1)} ms`)
+    })
+  }
+
+  export const selectionCount = () => selected.size
+
+  export function clearSelection() {
+    selected = new Set()
+  }
+
+  export function toggleSelect() {
+    if (cursor < 0 && total) cursor = 0
+    const r = rowAt(cursor)
+    if (!r) return
+    flip(r.id)
+    anchor = cursor
+  }
+
+  export async function extendSelect() {
+    if (folder == null || cursor < 0) return
+    const a = Math.min(anchor < 0 ? cursor : anchor, cursor)
+    const b = Math.max(anchor < 0 ? cursor : anchor, cursor)
+    const rows = await store.threads(folder, a, b - a + 1)
+    selected = new Set([...selected, ...rows.map((r) => r.id)])
+  }
+
+  export async function selectAll(unreadOnly = false) {
+    if (folder == null) return
+    const f = folder
+    const ids = await store.threadIds(f, unreadOnly)
+    if (f === folder) selected = new Set(ids)
+  }
+
   export function openCursor() {
     if (!total) return
     if (cursor < 0) cursor = 0
@@ -292,11 +417,26 @@
           {me}
           {now}
           selected={it.index === cursor}
+          checked={selected.has(rowAt(it.index)?.id ?? -1)}
+          selecting={selected.size > 0}
           onclick={() => {
             cursor = it.index
-            void openAt(it.index)
+            if (compact && selected.size) toggleSelect()
+            else void openAt(it.index)
           }}
           onprefetch={(id) => void store.prefetchThreads([id])}
+          onact={(op) => {
+            const r = rowAt(it.index)
+            if (r) act(op, { ids: [r.id] })
+          }}
+          ontoggle={() => {
+            cursor = it.index
+            toggleSelect()
+          }}
+          onlong={() => {
+            cursor = it.index
+            toggleSelect()
+          }}
         />
       {/if}
     {/each}

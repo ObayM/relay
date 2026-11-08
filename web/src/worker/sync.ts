@@ -1,6 +1,7 @@
 import type { Body, Changes, ClientMsg, ServerMsg, Snapshot } from '../lib/proto'
-import type { Invalidation, SyncStatus, WorkerEvent } from '../lib/types'
+import type { ActRequest, ActResult, Invalidation, SyncStatus, WorkerEvent } from '../lib/types'
 import type { MailDb } from './mail'
+import { OpQueue } from './queue'
 
 const PING_MS = 30_000
 const PONG_MS = 10_000
@@ -30,6 +31,7 @@ export class Sync {
   private pingTimer: ReturnType<typeof setTimeout> | undefined
   private pongTimer: ReturnType<typeof setTimeout> | undefined
   private prefetchTimer: ReturnType<typeof setTimeout> | undefined
+  private queue: OpQueue
 
   constructor(
     private mail: MailDb,
@@ -37,12 +39,14 @@ export class Sync {
     private persistent: boolean,
   ) {
     this.needSnapshot = mail.cursor() == null
+    this.queue = new OpQueue(mail, emit, (i) => this.inval(i))
   }
 
   start() {
     self.addEventListener('online', this.onOnline)
     self.addEventListener('offline', this.onOffline)
     void this.boot(true)
+    this.queue.kick()
   }
 
   stop() {
@@ -51,7 +55,16 @@ export class Sync {
     self.removeEventListener('offline', this.onOffline)
     clearTimeout(this.retryTimer)
     clearTimeout(this.prefetchTimer)
+    this.queue.stop()
     this.closeSocket()
+  }
+
+  act(req: ActRequest): ActResult | null {
+    const r = this.mail.act(req)
+    if (!r) return null
+    this.inval(r.inv)
+    this.queue.kick()
+    return { opId: r.opId, inverse: r.inverse }
   }
 
   status(): SyncStatus {
@@ -94,6 +107,7 @@ export class Sync {
     this.attempts = 0
     clearTimeout(this.retryTimer)
     void this.boot(false)
+    this.queue.kick()
   }
 
   private onOffline = () => {
@@ -167,7 +181,7 @@ export class Sync {
       page = snap.next_page
       this.resume = page ? { next: page, cursor } : null
     } while (page)
-    this.mail.setMeta('cursor', String(cursor))
+    this.inval(this.mail.finishSnapshot(cursor))
   }
 
   private async catchUpRest() {
@@ -205,6 +219,7 @@ export class Sync {
       this.inflight.clear()
       this.want([...this.queued])
       this.queued.clear()
+      this.queue.kick()
       this.ping()
       this.schedulePrefetch()
     }
@@ -250,6 +265,9 @@ export class Sync {
         this.resume = null
         void this.boot(false)
         break
+      case 'op_failed':
+        this.queue.failed(m.op_id, m.reason)
+        break
       case 'pong':
         clearTimeout(this.pongTimer)
         this.attempts = 0
@@ -261,7 +279,7 @@ export class Sync {
   private applyBatch(ch: Changes) {
     const cursor = this.mail.cursor()
     if (cursor != null && ch.to < cursor) return
-    this.inval(this.mail.applyChanges(ch.items, ch.to))
+    this.inval(this.mail.applyChanges(ch.items, ch.to, ch.more ? [] : ch.ops))
     this.schedulePrefetch()
   }
 

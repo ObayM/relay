@@ -1,14 +1,24 @@
 <script lang="ts">
+  import Archive from '@lucide/svelte/icons/archive'
+  import FolderInput from '@lucide/svelte/icons/folder-input'
+  import Mail from '@lucide/svelte/icons/mail'
+  import MailOpen from '@lucide/svelte/icons/mail-open'
   import Menu from '@lucide/svelte/icons/menu'
+  import Trash from '@lucide/svelte/icons/trash'
+  import X from '@lucide/svelte/icons/x'
   import { onMount } from 'svelte'
   import { loadFirstFrame, watchInbox } from './lib/firstframe'
   import { getPref, readerMode, setPref, splitFraction, type ReaderMode } from './lib/prefs'
   import { navigate, route } from './lib/router.svelte'
   import { redirectToLogin, store, type LockState } from './lib/store'
   import type { FolderRow, SyncStatus } from './lib/types'
+  import { showToast, undo } from './lib/undo.svelte'
+  import Confirm from './ui/Confirm.svelte'
+  import FolderPicker from './ui/FolderPicker.svelte'
   import Reader from './ui/Reader.svelte'
   import Sidebar from './ui/Sidebar.svelte'
   import ThreadList from './ui/ThreadList.svelte'
+  import Toast from './ui/Toast.svelte'
 
   const ff = loadFirstFrame()
   const wide = matchMedia('(min-width: 900px)')
@@ -24,10 +34,16 @@
   let split = $state(splitFraction())
   let list: ThreadList | undefined = $state()
   let content: HTMLElement | undefined = $state()
+  let moveIds = $state<number[] | null>(null)
+  let deleteIds = $state<number[] | null>(null)
+  let starPrefix = false
+  let starTimer: ReturnType<typeof setTimeout> | undefined
 
   const inboxId = $derived(folders.find((f) => f.role === 'inbox')?.id ?? null)
   const folderId = $derived(route.folder === 'inbox' ? inboxId : route.folder)
   const folder = $derived(folders.find((f) => f.id === folderId))
+  const folderRole = $derived(folder?.role ?? null)
+  const selected = $derived(list?.selectionCount() ?? 0)
   const title = $derived(route.folder === 'inbox' ? 'Inbox' : (folder?.name ?? ''))
   const effMode = $derived(narrow ? 'full' : mode)
   const seed = $derived(ff && folderId === ff.inboxId ? ff.rows : null)
@@ -53,6 +69,7 @@
     const offs = [
       store.onStatus((s) => (status = s)),
       store.onLock((l) => (lock = l)),
+      store.onToast((text) => showToast(text, { error: true })),
       watchInbox(store, () => me),
       store.subscribe((inv) => {
         if (inv.tables.has('folders')) void reloadFolders()
@@ -100,10 +117,39 @@
     setPref('sidebar', sidebarOpen ? 'open' : 'closed')
   }
 
+  function askMove(ids = list?.targetIds() ?? []) {
+    if (ids.length) moveIds = ids
+  }
+
+  function askTrash() {
+    if (folderRole !== 'trash') return list?.act('trash')
+    const ids = list?.targetIds() ?? []
+    if (ids.length) deleteIds = ids
+  }
+
+  function selectKey(key: string) {
+    if (key === 'a') void list?.selectAll()
+    else if (key === 'u') void list?.selectAll(true)
+    else if (key === 'n') list?.clearSelection()
+    else return false
+    return true
+  }
+
   function onKey(e: KeyboardEvent) {
-    if (e.ctrlKey || e.metaKey || e.altKey || lock !== 'owner') return
+    if (e.ctrlKey || e.metaKey || e.altKey || lock !== 'owner' || moveIds || deleteIds) return
     const t = e.target as HTMLElement
     if (t.closest('input, textarea, select, [contenteditable="true"]')) return
+    if (e.key === 'Escape' && selected) {
+      list?.clearSelection()
+      e.preventDefault()
+      return
+    }
+    if (starPrefix) {
+      starPrefix = false
+      clearTimeout(starTimer)
+      if (selectKey(e.key)) e.preventDefault()
+      return
+    }
     switch (e.key) {
       case 'j':
         list?.move(1)
@@ -117,6 +163,41 @@
       case 'Enter':
         if (t.closest('button, a, summary')) return
         list?.openCursor()
+        break
+      case 'e':
+        list?.act('archive')
+        break
+      case '#':
+      case 'Delete':
+        askTrash()
+        break
+      case '!':
+        list?.act(folderRole === 'spam' ? 'not_spam' : 'spam')
+        break
+      case 's':
+        list?.act(list.starOp())
+        break
+      case 'I':
+        list?.act('read')
+        break
+      case 'U':
+        list?.act('unread')
+        break
+      case 'v':
+        askMove()
+        break
+      case 'z':
+        void undo()
+        break
+      case 'x':
+        list?.toggleSelect()
+        break
+      case 'X':
+        void list?.extendSelect()
+        break
+      case '*':
+        starPrefix = true
+        starTimer = setTimeout(() => (starPrefix = false), 1500)
         break
       case 'u':
       case 'Escape':
@@ -171,17 +252,30 @@
         {#if narrow || !sidebarOpen}
           <button class="menu" onclick={toggleSidebar} aria-label="Folders"><Menu size={18} strokeWidth={1.5} /></button>
         {/if}
-        <h2>{title}</h2>
+        {#if selected}
+          <button class="bar-btn" onclick={() => list?.clearSelection()} aria-label="Clear selection" title="Clear selection (Esc)"><X size={18} strokeWidth={1.5} /></button>
+          <h2>{selected} selected</h2>
+          <span class="grow"></span>
+          <button class="bar-btn" onclick={() => list?.act('archive')} aria-label="Archive" title="Archive (e)"><Archive size={18} strokeWidth={1.5} /></button>
+          <button class="bar-btn" onclick={askTrash} aria-label="Trash" title="Trash (#)"><Trash size={18} strokeWidth={1.5} /></button>
+          <button class="bar-btn" onclick={() => askMove()} aria-label="Move" title="Move (v)"><FolderInput size={18} strokeWidth={1.5} /></button>
+          <button class="bar-btn" onclick={() => list?.act('read')} aria-label="Mark read" title="Mark read (Shift+I)"><MailOpen size={18} strokeWidth={1.5} /></button>
+          <button class="bar-btn" onclick={() => list?.act('unread')} aria-label="Mark unread" title="Mark unread (Shift+U)"><Mail size={18} strokeWidth={1.5} /></button>
+        {:else}
+          <h2>{title}</h2>
+        {/if}
       </header>
       <ThreadList
         bind:this={list}
         folder={folderId}
+        {folderRole}
         openId={route.thread}
         compact={narrow}
         {me}
         {seed}
         empty={route.folder === 'inbox' ? 'All done.' : 'Nothing here.'}
         onOpen={openThread}
+        onClose={closeThread}
       />
     </div>
 
@@ -205,11 +299,52 @@
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
       <div class="pane {effMode}" onclick={(e) => effMode === 'center' && e.target === e.currentTarget && closeThread()} style="--split: {split * 100}%">
         <div class="card">
-          <Reader threadId={route.thread} mode={effMode} {narrow} {me} onMode={setMode} onClose={closeThread} onStep={(d) => list?.move(d)} />
+          <Reader
+            threadId={route.thread}
+            mode={effMode}
+            {narrow}
+            {me}
+            {folderRole}
+            onMode={setMode}
+            onClose={closeThread}
+            onStep={(d) => list?.move(d)}
+            onAct={(op) => list?.act(op, { ids: [route.thread!] })}
+            onMove={() => askMove([route.thread!])}
+            onDelete={() => (deleteIds = [route.thread!])}
+          />
         </div>
       </div>
     {/if}
   </main>
+
+  {#if moveIds}
+    <FolderPicker
+      {folders}
+      exclude={folderId}
+      onClose={() => (moveIds = null)}
+      onPick={(f) => {
+        const ids = moveIds!
+        moveIds = null
+        list?.act('move', { ids, folderId: f.id, name: f.name })
+      }}
+    />
+  {/if}
+
+  {#if deleteIds}
+    <Confirm
+      title="Delete forever?"
+      body={deleteIds.length > 1 ? `These ${deleteIds.length} conversations will be deleted permanently. This can't be undone.` : "This conversation will be deleted permanently. This can't be undone."}
+      confirmLabel="Delete forever"
+      onCancel={() => (deleteIds = null)}
+      onConfirm={() => {
+        const ids = deleteIds!
+        deleteIds = null
+        list?.act('delete_forever', { ids })
+      }}
+    />
+  {/if}
+
+  <Toast />
 
   {#if lock === 'other' || lock === 'lost'}
     <div class="lock" role="alertdialog" aria-label="Relay is open in another window">
@@ -273,7 +408,8 @@
     font-size: 15px;
     font-weight: 600;
   }
-  .menu {
+  .menu,
+  .bar-btn {
     display: grid;
     place-items: center;
     width: 32px;
@@ -282,8 +418,23 @@
     border-radius: var(--radius);
     color: var(--text-2);
   }
-  .menu:hover {
+  .bar-btn {
+    margin-left: 0;
+  }
+  .menu:hover,
+  .bar-btn:hover {
     background: var(--hover);
+  }
+  .grow {
+    flex: 1;
+  }
+  .narrow .menu,
+  .narrow .bar-btn {
+    width: 44px;
+    height: 44px;
+  }
+  .narrow .top {
+    height: 52px;
   }
   .resizer {
     position: absolute;
