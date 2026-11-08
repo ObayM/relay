@@ -1,0 +1,8 @@
+From: Ann <ann@example.com>
+To: me@example.com
+Subject: scan
+Content-Type: application/pdf; name="scan.pdf"
+Content-Disposition: attachment; filename="scan.pdf"
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQK

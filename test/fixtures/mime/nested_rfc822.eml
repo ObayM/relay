@@ -1,0 +1,39 @@
+From: Ann <ann@example.com>
+To: me@example.com
+Subject: fwd
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="top"
+
+--top
+Content-Type: text/plain; charset=utf-8
+
+see forwarded message
+--top
+Content-Type: message/rfc822
+Content-Disposition: attachment
+
+From: Bob <bob@example.com>
+To: ann@example.com
+Subject: original
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="in"
+
+--in
+Content-Type: text/plain; charset=utf-8
+
+original body
+--in
+Content-Type: application/pdf; name="inner.pdf"
+Content-Disposition: attachment; filename="inner.pdf"
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQK
+--in--
+
+--top
+Content-Type: image/jpeg; name="last.jpg"
+Content-Disposition: attachment; filename="last.jpg"
+Content-Transfer-Encoding: base64
+
+/9j/4AAQ
+--top--
