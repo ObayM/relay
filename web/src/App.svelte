@@ -262,7 +262,7 @@
     sidebar: () => toggleSidebar(),
     refresh: () =>
       void store.refresh(folderId).then((ok) => {
-        if (!toast.current) showToast(ok ? 'Up to date' : 'Offline: showing saved mail', { ms: 1500 })
+        if (!toast.current) showToast(ok ? 'Up to date' : 'Offline: showing saved mail', { ms: 1500, kind: ok ? 'done' : 'offline' })
       }),
     help: () => (sheetOpen = true),
   }
@@ -330,6 +330,7 @@
         scheduled={outboxCounts()}
         scheduledActive={scheduledView}
         onScheduled={goScheduled}
+        {me}
       />
     </aside>
   {/if}

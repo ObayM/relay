@@ -238,12 +238,6 @@
   }
   .badge {
     margin-right: 6px;
-    padding: 1px 6px;
-    border-radius: 4px;
-    background: var(--hover);
-    color: var(--text-2);
-    font-size: 12px;
-    font-weight: 500;
   }
   .date.wake {
     color: var(--star);

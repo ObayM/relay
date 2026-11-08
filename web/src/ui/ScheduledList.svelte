@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Clock from '@lucide/svelte/icons/clock'
+  import { avatarHue, initials } from '../lib/avatar'
   import { formatFullDate, formatListDate } from '../lib/dates'
   import { cancelSend, editSend, loadOutbox, outbox, reschedule, sendNow } from '../lib/outbox.svelte'
   import type { OutboxItem } from '../lib/proto'
@@ -28,15 +30,20 @@
   const who = (i: OutboxItem) =>
     [...i.draft.to, ...i.draft.cc].map((a) => a.name || a.addr).join(', ') || '(no recipients)'
 
+  const first = (i: OutboxItem) => i.draft.to[0] ?? i.draft.cc[0] ?? { name: '', addr: '?' }
+
   function when(i: OutboxItem): string {
-    if (i.status === 'sending') return 'Sending…'
-    if (i.status === 'cancelled') return 'Cancelled'
-    if (i.status === 'sent') {
-      const at = i.sent_at ?? i.send_at
-      const late = i.sent_at != null && i.sent_at - i.send_at > LATE_MS
-      return `Sent ${formatListDate(at, Date.now())}${late ? ', late' : ''}`
-    }
+    if (i.status === 'sent') return `Sent ${formatListDate(i.sent_at ?? i.send_at, Date.now())}`
+    if (i.status === 'cancelled') return formatListDate(i.send_at, Date.now())
     return formatFullDate(i.send_at)
+  }
+
+  function badge(i: OutboxItem): { text: string; tone: string } | null {
+    if (i.status === 'failed') return { text: 'Failed', tone: 'bad' }
+    if (i.status === 'sending') return { text: 'Sending', tone: '' }
+    if (i.status === 'cancelled') return { text: 'Cancelled', tone: '' }
+    if (i.status === 'sent' && i.sent_at != null && i.sent_at - i.send_at > LATE_MS) return { text: 'Late', tone: '' }
+    return null
   }
 
   function openMenu(i: OutboxItem) {
@@ -61,38 +68,45 @@
 </script>
 
 {#snippet row(i: OutboxItem)}
-  <li class="row" class:bad={i.status === 'failed'}>
+  {@const f = first(i)}
+  {@const b = badge(i)}
+  <li class="row" class:bad={i.status === 'failed'} class:done={i.status === 'sent' || i.status === 'cancelled'}>
+    <span class="avatar" style="--h: {avatarHue(f.addr.toLowerCase())}">{initials(f.name, f.addr)}</span>
     <div class="main">
       <div class="who">{who(i)}</div>
       <div class="subj">{i.draft.subject || '(no subject)'}</div>
       {#if i.status === 'failed' && i.last_error}<div class="err">{i.last_error}</div>{/if}
     </div>
     <div class="side">
-      <span class="when">{when(i)}</span>
+      <div class="status">
+        {#if b}<span class="badge {b.tone}">{b.text}</span>{/if}
+        <span class="when">{#if i.status === 'queued'}<Clock size={14} strokeWidth={1.75} />{/if}{when(i)}</span>
+      </div>
       {#if i.status === 'queued' || i.status === 'failed'}
         <div class="acts">
-          <button class="act" onclick={() => void sendNow(i)}>{i.status === 'failed' ? 'Retry' : 'Send now'}</button>
+          <button class="btn sm" onclick={() => void sendNow(i)}>{i.status === 'failed' ? 'Retry' : 'Send now'}</button>
           <span class="anchor">
-            <button class="act" onclick={() => openMenu(i)} aria-expanded={menuFor === i.id}>Reschedule</button>
+            <button class="btn sm" onclick={() => openMenu(i)} aria-expanded={menuFor === i.id}>Reschedule</button>
             {#if menuFor === i.id}
-              <button class="scrim" aria-label="Close menu" onclick={() => (menuFor = null)}></button>
-              <div class="menu" role="menu">
+              <button class="click-away" aria-label="Close menu" onclick={() => (menuFor = null)}></button>
+              <div class="popmenu menu" role="menu">
                 {#each presets as p (p.key)}
-                  <button role="menuitem" onclick={() => pick(i, p.at)}>
+                  <button class="popmenu-item" role="menuitem" onclick={() => pick(i, p.at)}>
                     <span>{p.label}</span>
-                    <span class="hint">{new Date(p.at).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })}</span>
+                    <span class="meta">{new Date(p.at).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })}</span>
                   </button>
                 {/each}
-                <form class="custom" onsubmit={(e) => { e.preventDefault(); pickCustom(i) }}>
-                  <input type="datetime-local" bind:value={custom} aria-label="Send at" />
-                  <button type="submit">Schedule</button>
+                <div class="popmenu-sep"></div>
+                <form class="popmenu-form" onsubmit={(e) => { e.preventDefault(); pickCustom(i) }}>
+                  <input class="textfield" type="datetime-local" bind:value={custom} aria-label="Send at" />
+                  <button class="btn sm" type="submit">Schedule</button>
                 </form>
-                {#if error}<p class="menu-err">{error}</p>{/if}
+                {#if error}<p class="popmenu-err">{error}</p>{/if}
               </div>
             {/if}
           </span>
-          <button class="act" onclick={() => void editSend(i)}>Edit</button>
-          <button class="act" onclick={() => void cancelSend(i)}>Cancel</button>
+          <button class="btn sm ghost" onclick={() => void editSend(i)}>Edit</button>
+          <button class="btn sm ghost danger" onclick={() => void cancelSend(i)}>Cancel</button>
         </div>
       {/if}
     </div>
@@ -101,11 +115,11 @@
 
 <div class="list">
   {#if failed.length}
-    <h2 class="group bad">Failed</h2>
+    <h2 class="group">Failed <span class="n">{failed.length}</span></h2>
     <ul>{#each failed as i (i.id)}{@render row(i)}{/each}</ul>
   {/if}
   {#if queued.length}
-    <h2 class="group">Scheduled</h2>
+    <h2 class="group">Scheduled <span class="n">{queued.length}</span></h2>
     <ul>{#each queued as i (i.id)}{@render row(i)}{/each}</ul>
   {/if}
   {#if recent.length}
@@ -134,51 +148,66 @@
   }
   .group {
     margin: 0;
-    padding: 16px 16px 6px;
+    padding: 18px 16px 6px;
     font-size: 12px;
-    font-weight: 600;
-    color: var(--text-2);
+    font-weight: 500;
+    color: var(--text-3);
   }
-  .group.bad,
-  .err {
-    color: var(--danger);
+  .n {
+    margin-left: 4px;
+    color: var(--text-3);
+    font-weight: 400;
   }
   .row {
     display: flex;
-    gap: 16px;
-    align-items: flex-start;
+    gap: 12px;
+    align-items: center;
+    min-height: 60px;
     padding: 10px 16px;
     border-bottom: 1px solid var(--divider);
+  }
+  .row.done .avatar {
+    opacity: 0.7;
   }
   .main {
     flex: 1;
     min-width: 0;
   }
   .who,
-  .subj,
-  .err {
+  .subj {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
   .who {
-    font-weight: 600;
+    font-weight: 500;
+  }
+  .row.done .who {
+    font-weight: 400;
   }
   .subj {
     color: var(--text-2);
   }
   .err {
+    margin-top: 2px;
     font-size: 13px;
-    white-space: normal;
+    color: var(--danger);
   }
   .side {
     display: flex;
-    flex-direction: column;
-    align-items: flex-end;
-    gap: 6px;
+    align-items: center;
+    gap: 16px;
     flex-shrink: 0;
   }
+  .status {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
   .when {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
     font-size: 13px;
     color: var(--text-2);
   }
@@ -186,80 +215,13 @@
     display: flex;
     gap: 4px;
   }
-  .act {
-    height: 28px;
-    padding: 0 10px;
-    border-radius: var(--radius);
-    background: var(--hover);
-    font-size: 13px;
-    font-weight: 500;
-  }
-  .act:hover {
-    background: var(--selected);
-  }
   .anchor {
     position: relative;
   }
-  .scrim {
-    position: fixed;
-    inset: 0;
-    z-index: 40;
-    background: transparent;
-    cursor: default;
-  }
   .menu {
-    position: absolute;
     right: 0;
-    top: 32px;
-    z-index: 41;
-    min-width: 260px;
-    padding: 4px;
-    border-radius: var(--radius-lg);
-    background: var(--bg);
-    box-shadow: var(--shadow);
-  }
-  .menu > button {
-    display: flex;
-    justify-content: space-between;
-    gap: 16px;
-    width: 100%;
-    padding: 6px 10px;
-    border-radius: var(--radius);
-    text-align: left;
-  }
-  .menu > button:hover {
-    background: var(--hover);
-  }
-  .hint {
-    color: var(--text-2);
-  }
-  .custom {
-    display: flex;
-    gap: 8px;
-    padding: 6px 10px;
-    border-top: 1px solid var(--divider);
-    margin-top: 4px;
-  }
-  .custom input {
-    flex: 1;
-    min-width: 0;
-    height: 28px;
-    border: 0;
-    outline: 0;
-    border-radius: var(--radius);
-    background: var(--hover);
-    color: inherit;
-    font: inherit;
-    padding: 0 6px;
-  }
-  .custom button {
-    color: var(--accent);
-    font-weight: 500;
-  }
-  .menu-err {
-    margin: 4px 10px;
-    font-size: 13px;
-    color: var(--danger);
+    top: 34px;
+    min-width: 280px;
   }
   .empty {
     position: absolute;
@@ -272,22 +234,24 @@
   }
   @media (max-width: 899px) {
     .row {
-      flex-direction: column;
-      gap: 8px;
+      flex-wrap: wrap;
+      align-items: flex-start;
     }
     .side {
+      flex-direction: column;
       align-items: stretch;
+      gap: 8px;
       width: 100%;
+      padding-left: 44px;
     }
     .acts {
       flex-wrap: wrap;
     }
-    .act {
-      width: 100%;
-      height: 40px;
-    }
     .acts > * {
       flex: 1;
+    }
+    .acts .btn {
+      width: 100%;
     }
     .menu {
       position: fixed;

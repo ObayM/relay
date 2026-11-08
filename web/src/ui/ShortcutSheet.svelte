@@ -18,8 +18,8 @@
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
-<div class="scrim" onclick={(e) => e.target === e.currentTarget && onClose()}>
-  <div class="box" role="dialog" aria-label="Keyboard shortcuts" tabindex="-1" bind:this={box} onkeydown={key}>
+<div class="dialog-scrim tall" onclick={(e) => e.target === e.currentTarget && onClose()}>
+  <div class="dialog box" style="--w: 780px" role="dialog" aria-label="Keyboard shortcuts" tabindex="-1" bind:this={box} onkeydown={key}>
     <h2>Keyboard shortcuts</h2>
     <div class="cols">
       {#each GROUPS as g (g)}
@@ -49,45 +49,32 @@
 </div>
 
 <style>
-  .scrim {
-    position: fixed;
-    inset: 0;
-    z-index: 70;
-    display: flex;
-    justify-content: center;
-    align-items: flex-start;
-    padding: 8vh 16px 16px;
-    background: var(--scrim);
+  .tall {
+    padding-top: 8vh;
   }
   .box {
-    width: min(760px, 100%);
     max-height: 84vh;
     overflow-y: auto;
     padding: 20px 24px;
-    border-radius: var(--radius-lg);
-    background: var(--bg);
-    color: var(--text);
-    box-shadow: var(--shadow);
-    outline: none;
   }
   h2 {
-    margin: 0 0 12px;
+    margin: 0 0 16px;
     font-size: 15px;
     font-weight: 600;
   }
   h3 {
-    margin: 0 0 4px;
+    margin: 0 0 6px;
     font-size: 12px;
-    font-weight: 600;
-    color: var(--text-2);
+    font-weight: 500;
+    color: var(--text-3);
   }
   .cols {
     columns: 2 300px;
-    column-gap: 32px;
+    column-gap: 40px;
   }
   section {
     break-inside: avoid;
-    margin-bottom: 16px;
+    margin-bottom: 20px;
   }
   dl {
     margin: 0;
@@ -95,8 +82,9 @@
   .row {
     display: flex;
     justify-content: space-between;
+    align-items: center;
     gap: 12px;
-    padding: 3px 0;
+    min-height: 28px;
   }
   dt {
     min-width: 0;
@@ -106,7 +94,7 @@
     flex: none;
     display: flex;
     align-items: center;
-    gap: 4px;
+    gap: 3px;
   }
   .soon {
     color: var(--text-3);
@@ -116,24 +104,17 @@
     font-size: 11px;
   }
   .or {
+    padding: 0 2px;
     color: var(--text-3);
     font-size: 11px;
-  }
-  kbd {
-    min-width: 20px;
-    padding: 1px 6px;
-    border-radius: var(--radius);
-    background: var(--hover);
-    color: var(--text-2);
-    font: inherit;
-    font-size: 12px;
-    text-align: center;
   }
   .soon kbd {
     color: var(--text-3);
   }
   .foot {
     margin: 0;
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
     color: var(--text-3);
     font-size: 12px;
   }

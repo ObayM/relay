@@ -1,7 +1,9 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import { fuzzyFilter } from '../lib/fuzzy'
+  import FolderInput from '@lucide/svelte/icons/folder-input'
   import type { FolderRow } from '../lib/types'
+  import { folderIcon, folderName, folderOrder } from './folderIcon'
 
   let {
     folders,
@@ -23,7 +25,7 @@
 
   const matches = $derived(
     fuzzyFilter(
-      folders.filter((f) => f.id !== exclude),
+      folderOrder(folders.filter((f) => f.id !== exclude)),
       query,
       (f) => f.path,
     ),
@@ -50,84 +52,30 @@
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
-<div class="scrim" onclick={(e) => e.target === e.currentTarget && onClose()}>
-  <div class="box" role="dialog" aria-label="{label} folder">
-    <input bind:this={input} bind:value={query} onkeydown={key} placeholder="{label}…" autocomplete="off" spellcheck="false" />
-    <ul role="listbox">
+<div class="dialog-scrim" onclick={(e) => e.target === e.currentTarget && onClose()}>
+  <div class="dialog" role="dialog" aria-label="{label} folder">
+    <label class="pick-search">
+      <FolderInput size={16} strokeWidth={1.75} />
+      <input bind:this={input} bind:value={query} onkeydown={key} placeholder="{label}…" autocomplete="off" spellcheck="false" />
+    </label>
+    <ul class="pick-list" role="listbox">
       {#each matches as f, i (f.id)}
+        {@const Icon = folderIcon(f.role)}
         <li role="option" aria-selected={i === at}>
-          <button class:on={i === at} onmousemove={() => (at = i)} onclick={() => onPick(f)}>
-            <span>{f.name}</span>
-            {#if f.path !== f.name}<span class="path">{f.path}</span>{/if}
+          <button class="pick-item" class:on={i === at} onmousemove={() => (at = i)} onclick={() => onPick(f)}>
+            <Icon size={16} strokeWidth={1.75} />
+            <span>{folderName(f)}</span>
+            {#if f.path !== f.name && !f.role}<span class="pick-meta">{f.path}</span>{/if}
           </button>
         </li>
       {:else}
-        <li class="none">No matching folder</li>
+        <li class="pick-none">No matching folder</li>
       {/each}
     </ul>
+    <footer class="pick-foot">
+      <span><kbd>↑</kbd><kbd>↓</kbd> select</span>
+      <span><kbd>↵</kbd> move</span>
+      <span><kbd>Esc</kbd> close</span>
+    </footer>
   </div>
 </div>
-
-<style>
-  .scrim {
-    position: fixed;
-    inset: 0;
-    z-index: 70;
-    display: flex;
-    justify-content: center;
-    align-items: flex-start;
-    padding-top: 12vh;
-    background: var(--scrim);
-  }
-  .box {
-    width: min(420px, calc(100% - 32px));
-    max-height: 60vh;
-    display: flex;
-    flex-direction: column;
-    border-radius: var(--radius-lg);
-    background: var(--bg);
-    box-shadow: var(--shadow);
-    overflow: hidden;
-  }
-  input {
-    flex: none;
-    height: 44px;
-    padding: 0 16px;
-    border: 0;
-    border-bottom: 1px solid var(--divider);
-    background: none;
-    color: var(--text);
-    font: inherit;
-    outline: none;
-  }
-  ul {
-    margin: 0;
-    padding: 4px;
-    list-style: none;
-    overflow-y: auto;
-  }
-  li button {
-    display: flex;
-    gap: 8px;
-    width: 100%;
-    padding: 8px 12px;
-    border-radius: var(--radius);
-    text-align: left;
-  }
-  li button.on {
-    background: var(--selected);
-  }
-  .path {
-    color: var(--text-3);
-  }
-  .none {
-    padding: 12px;
-    color: var(--text-2);
-  }
-  @media (max-width: 899px) {
-    li button {
-      min-height: 44px;
-      align-items: center;
-    }
-  }
-</style>

@@ -434,7 +434,7 @@
     refreshing = true
     pull = PULL_AT
     const sent = await store.refresh(folder).catch(() => false)
-    if (!sent) showToast('Offline: showing saved mail')
+    if (!sent) showToast('Offline: showing saved mail', { kind: 'offline' })
     // SyncFolder is quick and changes arrive as invalidations; this only keeps the spinner readable.
     await new Promise((r) => setTimeout(r, 700))
     refreshing = false

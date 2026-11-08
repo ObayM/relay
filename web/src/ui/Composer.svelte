@@ -483,17 +483,19 @@
           <ChevronDown size={16} strokeWidth={2} />
         </button>
         {#if menu}
-          <button class="scrim" aria-label="Close menu" onclick={() => (menu = false)}></button>
-          <div class="menu" role="menu">
+          <button class="click-away" aria-label="Close menu" onclick={() => (menu = false)}></button>
+          <div class="popmenu menu" role="menu">
+            <div class="menu-head">Send later</div>
             {#each presets as p (p.key)}
-              <button role="menuitem" onclick={() => send(p.at)}>
+              <button class="popmenu-item" role="menuitem" onclick={() => send(p.at)}>
                 <span>{p.label}</span>
-                <span class="when">{new Date(p.at).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })}</span>
+                <span class="meta">{new Date(p.at).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })}</span>
               </button>
             {/each}
-            <form class="custom" onsubmit={(e) => { e.preventDefault(); sendCustom() }}>
-              <input type="datetime-local" bind:value={custom} aria-label="Send at" />
-              <button type="submit">Schedule</button>
+            <div class="popmenu-sep"></div>
+            <form class="popmenu-form" onsubmit={(e) => { e.preventDefault(); sendCustom() }}>
+              <input class="textfield" type="datetime-local" bind:value={custom} aria-label="Send at" />
+              <button class="btn sm" type="submit">Schedule</button>
             </form>
           </div>
         {/if}
@@ -888,60 +890,16 @@
   .later:hover {
     opacity: 0.88;
   }
-  .scrim {
-    position: fixed;
-    inset: 0;
-    z-index: 40;
-    cursor: default;
-  }
   .menu {
-    position: absolute;
     left: 0;
     bottom: 36px;
-    z-index: 41;
-    min-width: 260px;
-    padding: 4px;
-    border-radius: var(--radius-lg);
-    background: var(--bg);
-    box-shadow: var(--shadow);
+    min-width: 280px;
   }
-  .menu > button {
-    display: flex;
-    justify-content: space-between;
-    gap: 16px;
-    width: 100%;
-    padding: 6px 10px;
-    border-radius: var(--radius);
-    text-align: left;
-  }
-  .menu > button:hover {
-    background: var(--hover);
-  }
-  .when {
-    color: var(--text-2);
-  }
-  .custom {
-    display: flex;
-    gap: 8px;
-    padding: 6px 10px;
-    border-top: 1px solid var(--divider);
-    margin-top: 4px;
-  }
-  .custom input {
-    flex: 1;
-    min-width: 0;
-    height: 28px;
-    border: 0;
-    outline: 0;
-    border-radius: var(--radius);
-    background: var(--hover);
-    color: inherit;
-    font: inherit;
-    padding: 0 6px;
-  }
-  .custom button {
-    color: var(--accent);
+  .menu-head {
+    padding: 6px 10px 4px;
+    font-size: 12px;
     font-weight: 500;
+    color: var(--text-3);
   }
   .drop {
     position: absolute;
@@ -1012,9 +970,6 @@
     }
     .menu {
       bottom: 52px;
-    }
-    .menu > button {
-      padding: 12px 10px;
     }
   }
 </style>

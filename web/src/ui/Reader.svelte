@@ -232,11 +232,12 @@
     <div class="more">
       <button class="icon" onclick={() => (menu = !menu)} aria-label="More" aria-expanded={menu} title="More"><Ellipsis size={18} strokeWidth={1.5} /></button>
       {#if menu}
-        <button class="scrim" aria-label="Close menu" onclick={() => (menu = false)}></button>
-        <div class="menu" role="menu">
+        <button class="click-away" aria-label="Close menu" onclick={() => (menu = false)}></button>
+        <div class="popmenu menu" role="menu">
           {#if narrow}
-            <button role="menuitem" onclick={() => pick(junk ? 'not_spam' : 'spam')}>{junk ? 'Not spam' : 'Spam'}</button>
+            <button class="popmenu-item" role="menuitem" onclick={() => pick(junk ? 'not_spam' : 'spam')}>{junk ? 'Not spam' : 'Spam'}</button>
             <button
+              class="popmenu-item"
               role="menuitem"
               onclick={() => {
                 menu = false
@@ -246,14 +247,14 @@
               Move to…
             </button>
           {/if}
-          <button role="menuitem" onclick={() => pick('unread')}>Mark unread</button>
+          <button class="popmenu-item" role="menuitem" onclick={() => pick('unread')}>Mark unread</button>
           {#if lastId != null}
-            <a role="menuitem" href="/api/v1/messages/{lastId}/raw" download onclick={() => (menu = false)}>Download .eml</a>
+            <a class="popmenu-item" role="menuitem" href="/api/v1/messages/{lastId}/raw" download onclick={() => (menu = false)}>Download .eml</a>
           {/if}
           {#if folderRole === 'trash' || folderRole === 'spam'}
             <button
               role="menuitem"
-              class="danger"
+              class="popmenu-item danger"
               onclick={() => {
                 menu = false
                 onDelete()
@@ -379,37 +380,9 @@
   .more {
     position: relative;
   }
-  .scrim {
-    position: fixed;
-    inset: 0;
-    z-index: 40;
-    cursor: default;
-  }
   .menu {
-    position: absolute;
     top: 36px;
     right: 0;
-    z-index: 41;
-    min-width: 180px;
-    padding: 4px;
-    border-radius: var(--radius-lg);
-    background: var(--bg);
-    box-shadow: var(--shadow);
-  }
-  .menu > :is(button, a) {
-    display: block;
-    width: 100%;
-    padding: 6px 10px;
-    border-radius: var(--radius);
-    text-align: left;
-    color: var(--text);
-    text-decoration: none;
-  }
-  .menu > :is(button, a):hover {
-    background: var(--hover);
-  }
-  .menu .danger {
-    color: var(--danger);
   }
   @media (max-width: 899px) {
     .icon {
@@ -422,9 +395,6 @@
     }
     .menu {
       top: 48px;
-    }
-    .menu > :is(button, a) {
-      padding: 12px 10px;
     }
   }
   .icon.on {

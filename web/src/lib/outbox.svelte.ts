@@ -50,10 +50,10 @@ async function change(path: string, method: string, body: unknown, done: string)
       showToast(done)
       return true
     }
-    if (res.status === 409) showToast('Too late, it already went out')
+    if (res.status === 409) showToast('Too late, it already went out', { kind: 'info' })
     else showToast(`Couldn't change it: ${await reason(res)}`, { error: true })
   } catch {
-    showToast("You're offline, scheduled sends live on the server", { error: true })
+    showToast("You're offline, scheduled sends live on the server", { kind: 'offline' })
   }
   return false
 }

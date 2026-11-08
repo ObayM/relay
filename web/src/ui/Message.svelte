@@ -6,6 +6,7 @@
   import Reply from '@lucide/svelte/icons/reply'
   import ReplyAll from '@lucide/svelte/icons/reply-all'
   import { untrack } from 'svelte'
+  import { avatarHue, initials } from '../lib/avatar'
   import { formatFullDate, formatListDate } from '../lib/dates'
   import { blockRemoteImages, hasRemoteImages, imagesAllowed, type AllowRules } from '../lib/images'
   import type { Body, MessageHeader, Part } from '../lib/proto'
@@ -60,6 +61,8 @@
   })
 
   const addr = $derived(m.from?.addr ?? '')
+  const hue = $derived(avatarHue((m.from?.addr ?? '').toLowerCase()))
+  const ini = $derived(initials(m.from?.name, m.from?.addr ?? ''))
   const remote = $derived(!!body?.safe_html && hasRemoteImages(body.safe_html))
   const gated = $derived(remote && !loadedOnce && !imagesAllowed(rules, addr))
   const html = $derived(body?.safe_html ? (gated ? blockRemoteImages(body.safe_html) : body.safe_html) : null)
@@ -77,6 +80,7 @@
 
 {#if !expanded}
   <button class="line" onclick={onToggle}>
+    <span class="avatar sm" style="--h: {hue}">{ini}</span>
     <span class="who">{fullName(m.from)}</span>
     <span class="snip">{m.snippet ?? ''}</span>
     <span class="when">{m.date ? formatListDate(m.date, Date.now()) : ''}</span>
@@ -89,10 +93,13 @@
       <button onclick={() => onReply('forward')} aria-label="Forward" title="Forward (f)"><Forward size={16} strokeWidth={1.5} /></button>
     </div>
     <button class="head" onclick={onToggle}>
-      <span class="who">{fullName(m.from)}{#if m.from?.name}{" "}<span class="addr">&lt;{addr}&gt;</span>{/if}</span>
-      <span class="when">{m.date ? formatFullDate(m.date) : ''}</span>
-      {#if recipients}<span class="to">to {recipients}</span>{/if}
+      <span class="avatar" style="--h: {hue}">{ini}</span>
+      <span class="meta">
+        <span class="l1"><span class="who">{fullName(m.from)}</span>{#if m.from?.name}<span class="addr">{addr}</span>{/if}</span>
+        <span class="l2">{#if recipients}<span class="to">to {recipients}</span>{/if}{#if m.date}<span class="when full">{formatFullDate(m.date)}</span><span class="when short">{formatListDate(m.date, Date.now())}</span>{/if}</span>
+      </span>
     </button>
+    <div class="content">
 
     {#if gated}
       <div class="banner">
@@ -126,6 +133,7 @@
     {:else}
       <div class="note">Not downloaded yet · will load when online</div>
     {/if}
+    </div>
   </article>
 {/if}
 
@@ -133,12 +141,15 @@
   .line {
     width: 100%;
     display: flex;
-    align-items: baseline;
+    align-items: center;
     gap: 12px;
-    padding: 8px 12px;
+    padding: 8px 12px 8px 16px;
     text-align: left;
     border-radius: var(--radius);
     color: var(--text-2);
+  }
+  .line .avatar {
+    margin-right: 4px;
   }
   .line:hover {
     background: var(--hover);
@@ -192,39 +203,80 @@
       height: 44px;
     }
   }
+  .avatar.sm {
+    width: 24px;
+    height: 24px;
+    font-size: 11px;
+  }
   .head {
     width: 100%;
     display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 2px 12px;
-    padding: 8px 96px 8px 0;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 104px 10px 0;
     text-align: left;
   }
-  .head .who {
+  .meta {
     flex: 1;
     min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .l1,
+  .l2 {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    min-width: 0;
+    white-space: nowrap;
+  }
+  .l1 .who {
+    flex: none;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
     font-weight: 600;
   }
-  @media (max-width: 899px) {
-    .head {
-      padding-right: 0;
-    }
-    .head .who {
-      flex-basis: 100%;
-      min-height: 28px;
-      padding-right: 136px;
-      overflow-wrap: anywhere;
-    }
-  }
   .addr {
-    font-weight: 400;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: 13px;
+    color: var(--text-2);
+  }
+  .l2 {
+    font-size: 13px;
     color: var(--text-2);
   }
   .to {
-    flex-basis: 100%;
-    font-size: 13px;
-    color: var(--text-2);
+    min-width: 3em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .when.short {
+    display: none;
+  }
+  .to ~ .when::before {
+    content: '·';
+    margin-right: 8px;
+  }
+  .content {
+    padding-left: 44px;
+  }
+  @media (max-width: 899px) {
+    .head {
+      padding-right: 136px;
+    }
+    .addr,
+    .when.full {
+      display: none;
+    }
+    .when.short {
+      display: inline;
+    }
+    .content {
+      padding-left: 0;
+    }
   }
   .banner {
     display: flex;

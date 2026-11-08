@@ -11,7 +11,7 @@ function activate(worker: ServiceWorker) {
 }
 
 function offer(worker: ServiceWorker) {
-  showToast('Update ready', { action: { label: 'Reload', run: () => activate(worker) }, ms: 30_000 })
+  showToast('Update ready', { kind: 'info', action: { label: 'Reload', run: () => activate(worker) }, ms: 30_000 })
 }
 
 async function register() {

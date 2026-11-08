@@ -4,18 +4,23 @@ import type { ActRequest } from './types'
 const UNDO_MS = 10_000
 const ERROR_MS = 6000
 
+export type ToastKind = 'done' | 'error' | 'pending' | 'info' | 'offline'
+
 export interface Toast {
   id: number
   text: string
+  kind: ToastKind
   undo: boolean
-  error: boolean
   action: { label: string; run: () => void } | null
   until: number | null
+  ms: number
+  held: boolean
 }
 
 interface ToastOptions {
   undo?: boolean
   error?: boolean
+  kind?: ToastKind
   action?: { label: string; run: () => void }
   until?: number
   ms?: number
@@ -25,13 +30,30 @@ export const toast = $state<{ current: Toast | null }>({ current: null })
 
 let last: { inverse: ActRequest[]; at: number } | null = null
 let timer: ReturnType<typeof setTimeout> | undefined
+let ends = 0
+let left = 0
 let nextId = 0
 
 export function showToast(text: string, o: ToastOptions = {}) {
   clearTimeout(timer)
-  toast.current = { id: ++nextId, text, undo: !!o.undo, error: !!o.error, action: o.action ?? null, until: o.until ?? null }
   const ms = o.ms ?? (o.until ? Math.max(o.until - Date.now(), 1000) : o.undo ? UNDO_MS : ERROR_MS)
+  const kind = o.kind ?? (o.error ? 'error' : o.until ? 'pending' : 'done')
+  toast.current = { id: ++nextId, text, kind, undo: !!o.undo, action: o.action ?? null, until: o.until ?? null, ms, held: false }
+  ends = Date.now() + ms
   timer = setTimeout(() => (toast.current = null), ms)
+}
+
+/** Hovering a toast pauses its timer (and the drain bar with it). A send countdown keeps running: the server sends on time either way. */
+export function holdToast(on: boolean) {
+  const t = toast.current
+  if (!t || t.until || t.held === on) return
+  clearTimeout(timer)
+  if (on) left = Math.max(0, ends - Date.now())
+  else {
+    ends = Date.now() + left
+    timer = setTimeout(() => (toast.current = null), left)
+  }
+  t.held = on
 }
 
 export function dismissToast() {
@@ -57,7 +79,8 @@ export async function perform(req: ActRequest, label: string, silent = false): P
 
 export async function undo() {
   const l = last
-  if (!l || Date.now() - l.at > UNDO_MS) return
+  // A hovered toast can outlive UNDO_MS; its Undo button stays good while it's on screen.
+  if (!l || (Date.now() - l.at > UNDO_MS && !toast.current?.undo)) return
   last = null
   dismissToast()
   try {

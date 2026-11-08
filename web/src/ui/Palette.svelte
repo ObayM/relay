@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte'
+  import Search from '@lucide/svelte/icons/search'
   import { buildBlocks, parseRecents, pushRecentId, type Ctx, type Item } from '../lib/palette'
   import { getPref, setPref, type ReaderMode } from '../lib/prefs'
   import { SHORTCUTS, hint, type ShortcutId } from '../lib/shortcuts'
@@ -144,97 +145,48 @@
 </script>
 
 <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
-<div class="scrim" onclick={(e) => e.target === e.currentTarget && onClose()}>
-  <div class="box" role="dialog" aria-label="Command palette">
-    <input
-      bind:this={input}
-      bind:value={query}
-      onkeydown={key}
-      placeholder="Type a command or search…"
-      autocomplete="off"
-      spellcheck="false"
-      role="combobox"
-      aria-expanded="true"
-      aria-controls="palette-list"
-    />
-    <ul id="palette-list" role="listbox" bind:this={list}>
+<div class="dialog-scrim" onclick={(e) => e.target === e.currentTarget && onClose()}>
+  <div class="dialog" style="--w: 580px" role="dialog" aria-label="Command palette">
+    <label class="pick-search">
+      <Search size={16} strokeWidth={1.75} />
+      <input
+        bind:this={input}
+        bind:value={query}
+        onkeydown={key}
+        placeholder="Type a command or search…"
+        autocomplete="off"
+        spellcheck="false"
+        role="combobox"
+        aria-expanded="true"
+        aria-controls="palette-list"
+      />
+    </label>
+    <ul id="palette-list" class="pick-list" role="listbox" bind:this={list}>
       {#each blocks as b (b.title)}
-        <li class="head" role="presentation">{b.title}</li>
+        <li class="pick-head" role="presentation">{b.title}</li>
         {#each b.items as it (it.id)}
           {@const i = flat.indexOf(it)}
           <li role="option" aria-selected={i === at} data-on={i === at}>
-            <button class:on={i === at} onmousemove={() => (at = i)} onclick={() => run(it)}>
+            <button class="pick-item" class:on={i === at} onmousemove={() => (at = i)} onclick={() => run(it)}>
               <span class="title">{it.title}</span>
               {#if it.detail}<span class="detail">{it.detail}</span>{/if}
-              {#if it.hint}<kbd>{it.hint}</kbd>{/if}
+              {#if it.hint}<span class="keys">{#each it.hint.split(' ') as cap, j (j)}<kbd>{cap}</kbd>{/each}</span>{/if}
             </button>
           </li>
         {/each}
       {:else}
-        <li class="none">Nothing matches</li>
+        <li class="pick-none">Nothing matches</li>
       {/each}
     </ul>
-    <footer>↑↓ select · ↵ run · esc close</footer>
+    <footer class="pick-foot">
+      <span><kbd>↑</kbd><kbd>↓</kbd> select</span>
+      <span><kbd>↵</kbd> run</span>
+      <span><kbd>Esc</kbd> close</span>
+    </footer>
   </div>
 </div>
 
 <style>
-  .scrim {
-    position: fixed;
-    inset: 0;
-    z-index: 70;
-    display: flex;
-    justify-content: center;
-    align-items: flex-start;
-    padding-top: 12vh;
-    background: var(--scrim);
-  }
-  .box {
-    width: min(560px, calc(100% - 32px));
-    max-height: 64vh;
-    display: flex;
-    flex-direction: column;
-    border-radius: var(--radius-lg);
-    background: var(--bg);
-    color: var(--text);
-    box-shadow: var(--shadow);
-    overflow: hidden;
-  }
-  input {
-    flex: none;
-    height: 48px;
-    padding: 0 16px;
-    border: 0;
-    border-bottom: 1px solid var(--divider);
-    background: none;
-    color: var(--text);
-    font: inherit;
-    outline: none;
-  }
-  ul {
-    margin: 0;
-    padding: 4px;
-    list-style: none;
-    overflow-y: auto;
-  }
-  .head {
-    padding: 8px 12px 4px;
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--text-3);
-  }
-  li button {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    width: 100%;
-    padding: 8px 12px;
-    border-radius: var(--radius);
-    text-align: left;
-  }
-  li button.on {
-    background: var(--selected);
-  }
   .title {
     flex: none;
     max-width: 70%;
@@ -250,29 +202,15 @@
     white-space: nowrap;
     color: var(--text-3);
   }
-  kbd {
-    margin-left: auto;
-    padding: 1px 6px;
-    border-radius: var(--radius);
-    background: var(--hover);
-    color: var(--text-2);
-    font: inherit;
-    font-size: 12px;
-  }
-  .none {
-    padding: 12px;
-    color: var(--text-2);
-  }
-  footer {
+  .keys {
     flex: none;
-    padding: 8px 16px;
-    border-top: 1px solid var(--divider);
-    color: var(--text-3);
-    font-size: 12px;
+    display: flex;
+    gap: 3px;
+    margin-left: auto;
   }
   @media (max-width: 899px) {
-    li button {
-      min-height: 44px;
+    .keys {
+      display: none;
     }
   }
 </style>

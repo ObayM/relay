@@ -222,9 +222,10 @@
   {#if showEmpty}
     <div class="empty">
       <div>
-        <p>No results for “{search.q.trim()}”.</p>
+        <p class="big">Nothing matches “{search.q.trim()}”</p>
         {#if !/(^|\s)-?in:/i.test(search.q)}
-          <button class="wide" onclick={() => setQuery(`${search.q.trim()} in:anywhere`)}>Include Spam and Trash</button>
+          <p>Spam and Trash aren't searched unless you ask.</p>
+          <button class="btn wide" onclick={() => setQuery(`${search.q.trim()} in:anywhere`)}>Include Spam and Trash</button>
         {/if}
       </div>
     </div>
@@ -255,23 +256,14 @@
     pointer-events: none;
   }
   .empty p {
-    margin: 0 0 12px;
+    margin: 0 0 16px;
   }
-  .wide {
-    height: 32px;
-    padding: 0 14px;
-    border-radius: var(--radius);
-    background: var(--hover);
+  .empty .big {
+    margin-bottom: 4px;
     color: var(--text);
     font-weight: 500;
+  }
+  .wide {
     pointer-events: auto;
-  }
-  .wide:hover {
-    background: var(--selected);
-  }
-  @media (max-width: 899px) {
-    .wide {
-      height: 44px;
-    }
   }
 </style>
