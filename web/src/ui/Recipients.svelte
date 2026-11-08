@@ -1,10 +1,12 @@
 <script lang="ts">
   import X from '@lucide/svelte/icons/x'
   import { dedupeAddrs, formatAddr, parseAddrList } from '../lib/addresses'
+  import { contactMatches, searchContacts } from '../lib/contacts'
   import type { Addr } from '../lib/proto'
   import type { Contact } from '../lib/types'
 
   const MAX_SUGGESTIONS = 6
+  const REMOTE_DELAY_MS = 200
 
   let {
     label,
@@ -46,13 +48,24 @@
     return !rest
   }
 
+  let remote = $state.raw<{ q: string; list: Contact[] }>({ q: '', list: [] })
+
+  const query = $derived(text.trim().toLowerCase())
+  const local = $derived(query && focused ? contacts.filter((c) => contactMatches(c, query)) : [])
+
+  $effect(() => {
+    const q = query
+    if (q.length < 2 || local.length >= MAX_SUGGESTIONS) return
+    const t = setTimeout(() => void searchContacts(q, MAX_SUGGESTIONS).then((list) => (remote = { q, list })), REMOTE_DELAY_MS)
+    return () => clearTimeout(t)
+  })
+
   const suggestions = $derived.by(() => {
-    const q = text.trim().toLowerCase()
-    if (q.length < 1 || !focused) return []
+    if (!local.length && remote.q !== query) return []
     const have = new Set(value.map((a) => a.addr.toLowerCase()))
-    const hits = contacts.filter((c) => !have.has(c.addr) && (c.addr.includes(q) || c.name?.toLowerCase().includes(q)))
-    const starts = (c: Contact) => c.addr.startsWith(q) || !!c.name?.toLowerCase().startsWith(q)
-    return [...hits.filter(starts), ...hits.filter((c) => !starts(c))].slice(0, MAX_SUGGESTIONS)
+    const own = new Set(contacts.map((c) => c.addr))
+    const extra = remote.q && query.startsWith(remote.q) ? remote.list.filter((c) => !own.has(c.addr) && contactMatches(c, query)) : []
+    return [...local, ...extra].filter((c) => !have.has(c.addr)).slice(0, MAX_SUGGESTIONS)
   })
 
   function add(a: Addr) {

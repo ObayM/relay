@@ -220,6 +220,13 @@ pub struct ActionAccepted {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Contact {
+    pub addr: String,
+    pub name: Option<String>,
+    pub score: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Identity {
     pub id: i64,
     pub addr: String,

@@ -9,6 +9,7 @@
   import X from '@lucide/svelte/icons/x'
   import type { ChainedCommands, Editor } from '@tiptap/core'
   import { onMount, tick, untrack } from 'svelte'
+  import { getContacts } from '../lib/contacts'
   import { compose, changed, closeSession, discardSession, register, sendSession, type Session } from '../lib/compose.svelte'
   import { ATTACH_WARN_BYTES, assemble, attachmentBytes, isBlank, normalizeUrl } from '../lib/draftdoc'
   import { blockRemoteImages } from '../lib/images'
@@ -16,7 +17,6 @@
   import { defaultIdentity } from '../lib/reply'
   import { sendPresets, toLocalInput } from '../lib/sendat'
   import { formatSize } from '../lib/senders'
-  import { store } from '../lib/store'
   import type { Contact } from '../lib/types'
   import { uploadFile } from '../lib/upload'
   import Confirm from './Confirm.svelte'
@@ -159,7 +159,7 @@
       if (s.draft.to.length) editor.commands.focus('end')
     })
     const off = register({ snapshot, touched: () => touched, blank })
-    void store.contacts().then((list) => {
+    void getContacts().then((list) => {
       const own = new Set(compose.identities.map((i) => i.addr.toLowerCase()))
       contacts = list.filter((c) => !own.has(c.addr))
     })

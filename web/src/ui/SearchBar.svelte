@@ -1,10 +1,10 @@
 <script lang="ts">
+  import { getContacts } from '../lib/contacts'
   import SearchIcon from '@lucide/svelte/icons/search'
   import X from '@lucide/svelte/icons/x'
   import { tick, untrack } from 'svelte'
   import { chips, formatToken, removeToken, tokenize } from '../lib/query'
   import { clearSearch, flush, loadRecents, recents, rememberQuery, search, setQuery } from '../lib/search.svelte'
-  import { store } from '../lib/store'
   import { complete, needsContacts, suggestContext, suggestions } from '../lib/suggest'
   import type { Contact, FolderRow } from '../lib/types'
 
@@ -68,7 +68,7 @@
   $effect(() => {
     if (!needsContacts(ctx) || Date.now() - contactsAt < CONTACTS_TTL_MS) return
     contactsAt = Date.now()
-    store.contacts().then(
+    getContacts().then(
       (c) => (contacts = c),
       () => (contactsAt = 0),
     )

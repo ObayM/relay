@@ -1,5 +1,6 @@
 mod api;
 mod config;
+mod contacts;
 mod db;
 mod imap;
 mod mime;
@@ -45,6 +46,7 @@ async fn main() -> anyhow::Result<()> {
     tokio::spawn(ops::snooze_loop(db.clone(), engine.jobs.clone()));
     send::seed_identity(&db, &cfg)?;
     push::init(db.clone(), &cfg.account.user)?;
+    tokio::spawn(contacts::rebuild_loop(db.clone()));
     tokio::spawn(push::mail_loop(db.clone(), cfg.push.vip_auto));
     send::start(send::Ctx { db: db.clone(), cfg: cfg.clone(), engine: engine.clone(), proxy_key: proxy_key.clone() });
     let images = proxy::ImageCache::new(cfg.storage.data_dir.join("images"), cfg.storage.image_cache_mb * 1024 * 1024)?;

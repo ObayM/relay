@@ -97,6 +97,7 @@ pub fn router(st: Arc<AppState>) -> Router {
         .route("/sync/snapshot", get(snapshot))
         .route("/sync/changes", get(changes))
         .route("/search", get(search))
+        .route("/contacts", get(contacts))
         .route("/ws", get(ws::handler))
         .merge(compose::routes())
         .merge(push::routes())
@@ -343,4 +344,16 @@ async fn image(State(st): St, Path((sig, url)): Path<(String, String)>) -> ApiRe
             Err(AppError(status, "proxy", e.to_string()))
         }
     }
+}
+
+#[derive(Deserialize)]
+struct ContactsQuery {
+    q: Option<String>,
+    limit: Option<usize>,
+}
+
+async fn contacts(State(st): St, Query(q): Query<ContactsQuery>) -> ApiResult<Json<Vec<relay_proto::Contact>>> {
+    let limit = q.limit.unwrap_or(20).clamp(1, 1000);
+    let text = q.q.unwrap_or_default();
+    Ok(Json(mail(&st, move |c| crate::contacts::search(c, &text, limit, crate::db::now_ms())).await?))
 }
