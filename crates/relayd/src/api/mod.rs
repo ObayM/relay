@@ -92,6 +92,7 @@ pub fn router(st: Arc<AppState>) -> Router {
         .route("/actions", post(actions))
         .route("/sync/snapshot", get(snapshot))
         .route("/sync/changes", get(changes))
+        .route("/search", get(search))
         .route("/ws", get(ws::handler))
         .merge(compose::routes());
     Router::new()
@@ -254,6 +255,21 @@ async fn actions(
         Err(ops::Rejected::BadRequest(m)) => Err(AppError::bad(m)),
         Err(ops::Rejected::NotFound(m)) => Err(AppError(StatusCode::NOT_FOUND, "not_found", m)),
     }
+}
+
+#[derive(Deserialize)]
+struct SearchQuery {
+    q: String,
+    limit: Option<usize>,
+}
+
+async fn search(State(st): St, Query(q): Query<SearchQuery>) -> ApiResult<Json<relay_proto::SearchResults>> {
+    let started = std::time::Instant::now();
+    let limit = q.limit.unwrap_or(50).clamp(1, 200);
+    let tz = jiff::tz::TimeZone::get(&st.cfg.send.timezone).unwrap_or(jiff::tz::TimeZone::UTC);
+    let mut r = mail(&st, move |c| crate::search::search(c, &q.q, limit, &tz, crate::db::now_ms())).await?;
+    r.took_ms = started.elapsed().as_millis() as u64;
+    Ok(Json(r))
 }
 
 #[derive(Deserialize)]

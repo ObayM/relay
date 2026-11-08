@@ -5,6 +5,7 @@ mod imap;
 mod mime;
 mod ops;
 mod proxy;
+mod search;
 mod send;
 
 use std::sync::{Arc, atomic::Ordering};
