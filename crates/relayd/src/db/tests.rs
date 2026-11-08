@@ -1,0 +1,149 @@
+use rusqlite::Connection;
+
+use super::{Db, store, thread};
+use crate::mime::{Addr, Headers};
+
+fn addr(a: &str) -> Addr {
+    Addr { name: None, addr: a.into() }
+}
+
+fn msg(folder: i64, uid: u32, msgid: &str, refs: &[&str], from: &str, subject: &str, date: i64, flags: i64) -> store::NewMessage {
+    store::NewMessage {
+        folder_id: folder,
+        uid,
+        modseq: Some(1),
+        flags,
+        internal_date: Some(date),
+        size: Some(100),
+        headers: Headers {
+            msgid: Some(msgid.into()),
+            date: Some(date),
+            from: Some(addr(from)),
+            to: vec![addr("me@obayy.dev")],
+            subject: subject.into(),
+            in_reply_to: refs.last().map(|r| vec![r.to_string()]).unwrap_or_default(),
+            references: refs.iter().map(|r| r.to_string()).collect(),
+            ..Default::default()
+        },
+    }
+}
+
+fn insert(conn: &Connection, m: store::NewMessage) -> i64 {
+    let t = store::insert_message(conn, &m, "obayy.dev").unwrap().unwrap();
+    thread::recompute(conn, [t]).unwrap();
+    t
+}
+
+fn setup() -> (Db, i64, i64) {
+    let db = Db::memory().unwrap();
+    let (inbox, sent) = {
+        let c = db.mail();
+        (
+            store::upsert_folder(&c, "INBOX", "INBOX", Some("inbox"), Some("/"), true).unwrap(),
+            store::upsert_folder(&c, "Sent", "Sent", Some("sent"), Some("/"), true).unwrap(),
+        )
+    };
+    (db, inbox, sent)
+}
+
+fn count(c: &Connection, sql: &str) -> i64 {
+    c.query_row(sql, [], |r| r.get(0)).unwrap()
+}
+
+#[test]
+fn reply_joins_thread_and_aggregates() {
+    let (db, inbox, sent) = setup();
+    let c = db.mail();
+    let t1 = insert(&c, msg(inbox, 1, "a@x", &[], "ali@x.com", "Plans", 1000, 0));
+    let t2 = insert(&c, msg(sent, 1, "b@x", &["a@x"], "me@obayy.dev", "Re: Plans", 2000, store::SEEN));
+    let t3 = insert(&c, msg(inbox, 2, "c@x", &["a@x", "b@x"], "ali@x.com", "Re: Plans", 3000, 0));
+    assert_eq!(t1, t2);
+    assert_eq!(t1, t3);
+    let (n, unread, subject, last): (i64, i64, String, i64) = c
+        .query_row("SELECT message_count, unread_count, subject, last_date FROM threads WHERE id = ?", [t1], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })
+        .unwrap();
+    assert_eq!((n, unread, subject.as_str(), last), (3, 2, "Plans", 3000));
+    assert_eq!(count(&c, "SELECT count FROM thread_folders WHERE folder_id = 1"), 2);
+    assert_eq!(count(&c, "SELECT count FROM thread_folders WHERE folder_id = 2"), 1);
+}
+
+#[test]
+fn parent_arriving_after_reply_lands_in_same_thread() {
+    let (db, inbox, _) = setup();
+    let c = db.mail();
+    let reply = insert(&c, msg(inbox, 2, "b@x", &["a@x"], "bo@x.com", "Re: Hi", 2000, 0));
+    let parent = insert(&c, msg(inbox, 1, "a@x", &[], "ali@x.com", "Hi", 1000, 0));
+    assert_eq!(reply, parent);
+    assert_eq!(count(&c, "SELECT COUNT(*) FROM threads"), 1);
+}
+
+#[test]
+fn message_referencing_two_threads_merges_them() {
+    let (db, inbox, _) = setup();
+    let c = db.mail();
+    let a = insert(&c, msg(inbox, 1, "a@x", &[], "ali@x.com", "One", 1000, 0));
+    let b = insert(&c, msg(inbox, 2, "b@x", &[], "bo@x.com", "Two", 2000, 0));
+    assert_ne!(a, b);
+    let m = insert(&c, msg(inbox, 3, "c@x", &["a@x", "b@x"], "cy@x.com", "Re: both", 3000, 0));
+    assert_eq!(m, a, "merged into the oldest thread");
+    assert_eq!(count(&c, "SELECT COUNT(*) FROM threads"), 1);
+    assert_eq!(count(&c, &format!("SELECT COUNT(*) FROM changes WHERE kind = 'thread' AND entity_id = {b} AND op = 'delete'")), 1);
+}
+
+#[test]
+fn subject_fallback_needs_shared_participant_and_no_refs() {
+    let (db, inbox, _) = setup();
+    let c = db.mail();
+    let a = insert(&c, msg(inbox, 1, "a@x", &[], "ali@x.com", "invoice", 1000, 0));
+    let same_sender = insert(&c, msg(inbox, 2, "b@x", &[], "ali@x.com", "invoice", 2000, 0));
+    let stranger = insert(&c, msg(inbox, 3, "c@x", &[], "shop@y.com", "invoice", 3000, 0));
+    let week_later = insert(&c, msg(inbox, 4, "d@x", &[], "ali@x.com", "invoice", 1000 + 8 * 24 * 3600 * 1000, 0));
+    assert_eq!(a, same_sender);
+    assert_ne!(a, stranger, "only overlap through my own address doesn't count");
+    assert_ne!(a, week_later);
+}
+
+#[test]
+fn flags_and_deletes_update_aggregates() {
+    let (db, inbox, _) = setup();
+    let c = db.mail();
+    let t = insert(&c, msg(inbox, 1, "a@x", &[], "ali@x.com", "Hi", 1000, 0));
+    insert(&c, msg(inbox, 2, "b@x", &["a@x"], "ali@x.com", "Re: Hi", 2000, 0));
+    let changed = store::update_flags(&c, inbox, 1, store::SEEN | store::FLAGGED, Some(5)).unwrap();
+    assert_eq!(changed, Some(t));
+    assert_eq!(store::update_flags(&c, inbox, 1, store::SEEN | store::FLAGGED, Some(6)).unwrap(), None, "no-op flag update");
+    thread::recompute(&c, [t]).unwrap();
+    let (unread, starred): (i64, i64) =
+        c.query_row("SELECT unread_count, starred FROM threads WHERE id = ?", [t], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+    assert_eq!((unread, starred), (1, 1));
+
+    let threads = store::delete_uids(&c, inbox, &[1, 2]).unwrap();
+    thread::recompute(&c, threads).unwrap();
+    assert_eq!(count(&c, "SELECT COUNT(*) FROM threads"), 0);
+    assert_eq!(count(&c, "SELECT COUNT(*) FROM thread_folders"), 0);
+    assert_eq!(count(&c, "SELECT COUNT(*) FROM messages"), 0);
+}
+
+#[test]
+fn duplicate_insert_only_updates_flags() {
+    let (db, inbox, _) = setup();
+    let c = db.mail();
+    insert(&c, msg(inbox, 1, "a@x", &[], "ali@x.com", "Hi", 1000, 0));
+    let again = store::insert_message(&c, &msg(inbox, 1, "a@x", &[], "ali@x.com", "Hi", 1000, store::SEEN), "obayy.dev").unwrap();
+    assert!(again.is_some(), "flag change reported");
+    assert_eq!(count(&c, "SELECT COUNT(*) FROM messages"), 1);
+    assert_eq!(count(&c, "SELECT flags FROM messages"), store::SEEN);
+}
+
+#[test]
+fn fts_finds_headers_before_body() {
+    let (db, inbox, _) = setup();
+    let c = db.mail();
+    insert(&c, msg(inbox, 1, "a@x", &[], "ali@example.com", "Quarterly numbers", 1000, 0));
+    assert_eq!(count(&c, "SELECT COUNT(*) FROM messages_fts WHERE messages_fts MATCH 'quarterly'"), 1);
+    assert_eq!(count(&c, "SELECT COUNT(*) FROM messages_fts WHERE messages_fts MATCH 'from_text:ali*'"), 1);
+    store::delete_uids(&c, inbox, &[1]).unwrap();
+    assert_eq!(count(&c, "SELECT COUNT(*) FROM messages_fts WHERE messages_fts MATCH 'quarterly'"), 0);
+}

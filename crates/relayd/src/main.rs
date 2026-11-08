@@ -1,7 +1,12 @@
 mod config;
+mod db;
+mod imap;
 mod mime;
+mod proxy;
 
-use axum::{Json, Router, routing::get};
+use std::sync::{Arc, atomic::Ordering};
+
+use axum::{Json, Router, extract::State, routing::get};
 use relay_proto::{Health, HealthStatus};
 use tower_http::services::{ServeDir, ServeFile};
 use tracing_subscriber::EnvFilter;
@@ -13,19 +18,22 @@ async fn main() -> anyhow::Result<()> {
         .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
         .init();
 
-    let cfg = config::Config::load()?;
+    let cfg = Arc::new(config::Config::load()?);
     tracing::info!(listen = %cfg.server.listen, "starting relayd");
+
+    let db = db::Db::open(&cfg.storage.data_dir)?;
+    let proxy_key = db.secret("proxy_hmac", 32)?;
+    let engine = imap::start(cfg.clone(), db.clone(), proxy_key);
 
     let web = &cfg.server.web_dir;
     let spa = ServeDir::new(web).fallback(ServeFile::new(web.join("index.html")));
     let app = Router::new()
         .route("/health", get(health))
+        .with_state(engine.status.clone())
         .fallback_service(spa);
 
     let listener = tokio::net::TcpListener::bind(cfg.server.listen).await?;
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown())
-        .await?;
+    axum::serve(listener, app).with_graceful_shutdown(shutdown()).await?;
     Ok(())
 }
 
@@ -38,12 +46,14 @@ async fn shutdown() {
     }
 }
 
-async fn health() -> Json<Health> {
+async fn health(State(st): State<Arc<imap::Status>>) -> Json<Health> {
+    let connected = st.worker_connected.load(Ordering::Relaxed) && st.idle_connected.load(Ordering::Relaxed);
+    let last = st.last_idle_event_ms.load(Ordering::Relaxed);
     Json(Health {
-        status: HealthStatus::Ok,
+        status: if connected { HealthStatus::Ok } else { HealthStatus::Degraded },
         version: env!("CARGO_PKG_VERSION").into(),
-        imap_connected: false,
-        last_idle_event_secs: None,
+        imap_connected: connected,
+        last_idle_event_secs: (last > 0).then(|| ((db::now_ms() - last) / 1000) as u64),
         outbox_overdue: 0,
     })
 }
