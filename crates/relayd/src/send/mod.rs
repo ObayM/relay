@@ -26,6 +26,8 @@ pub struct Ctx {
 const RETRY_MINS: [i64; 3] = [1, 5, 15];
 const MIRROR_EVERY_MS: i64 = 15_000;
 const MIRROR_IDLE_MS: i64 = 60_000;
+const UPLOAD_TTL_MS: i64 = 7 * 24 * 3600 * 1000;
+const SWEEP_EVERY_MS: i64 = 3600 * 1000;
 
 pub fn domain(cfg: &Config) -> &str {
     cfg.account.user.rsplit_once('@').map_or("localhost", |(_, d)| d)
@@ -92,6 +94,7 @@ pub fn start(ctx: Ctx) {
 /// Sends and mirrors run one at a time in this loop, so a draft is never mirrored while its send deletes it.
 async fn run(ctx: Ctx) {
     let mut last_mirror = 0;
+    let mut last_sweep = 0;
     loop {
         tokio::time::sleep(Duration::from_secs(1)).await;
         loop {
@@ -116,7 +119,38 @@ async fn run(ctx: Ctx) {
                 tracing::warn!(error = format!("{e:#}"), "draft mirror failed");
             }
         }
+        if now_ms() - last_sweep >= SWEEP_EVERY_MS {
+            last_sweep = now_ms();
+            match sweep_uploads(&ctx.db, &uploads_dir(&ctx.cfg), now_ms()) {
+                Ok(0) => {}
+                Ok(n) => tracing::info!(n, "swept unreferenced uploads"),
+                Err(e) => tracing::warn!(error = format!("{e:#}"), "upload sweep failed"),
+            }
+        }
     }
+}
+
+/// PLAN 7.21: uploads that no draft or unsent outbox item mentions are deleted after 7 days.
+fn sweep_uploads(db: &Db, dir: &std::path::Path, now: i64) -> Result<usize> {
+    let conn = db.state();
+    let stale: Vec<(String, String)> = conn
+        .prepare(
+            "SELECT u.id, u.path FROM uploads u WHERE u.created_at < ?1
+             AND NOT EXISTS (SELECT 1 FROM drafts d
+               WHERE instr(coalesce(d.draft_json, '') || coalesce(d.html, '') || coalesce(d.attachments_json, ''), u.id) > 0)
+             AND NOT EXISTS (SELECT 1 FROM outbox o
+               WHERE o.status IN ('queued', 'sending', 'failed') AND instr(o.draft_json, u.id) > 0)",
+        )?
+        .query_map([now - UPLOAD_TTL_MS], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (id, path) in &stale {
+        match std::fs::remove_file(dir.join(path)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+            _ => {}
+        }
+        conn.execute("DELETE FROM uploads WHERE id = ?", [id])?;
+    }
+    Ok(stale.len())
 }
 
 enum Outcome {
@@ -405,3 +439,39 @@ async fn mirror_drafts(ctx: &Ctx) -> Result<()> {
     let _ = ctx.engine.jobs.send(Job::SyncFolder(fid));
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sweeps_only_old_unreferenced_uploads() {
+        let root = std::env::temp_dir().join(format!("relay-sweep-{}", std::process::id()));
+        let dir = root.join("uploads");
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = Db::open(&root).unwrap();
+        let day = 24 * 3600 * 1000;
+        let now = 100 * day;
+        let ids = ["a1", "b2", "c3", "d4", "e5"];
+        for (i, id) in ids.iter().enumerate() {
+            std::fs::write(dir.join(id), b"x").unwrap();
+            let at = if i == 4 { now - day } else { now - 8 * day };
+            db.state()
+                .execute("INSERT INTO uploads(id, filename, mime, size, path, created_at) VALUES (?, 'f', 'text/plain', 1, ?, ?)", params![id, id, at])
+                .unwrap();
+        }
+        let st = db.state();
+        st.execute("INSERT INTO drafts(id, draft_json) VALUES ('d', '{\"attachments\":[{\"upload_id\":\"b2\"}]}')", []).unwrap();
+        st.execute("INSERT INTO outbox(id, draft_json, status) VALUES ('o1', '{\"html\":\"/api/v1/uploads/c3\"}', 'queued')", []).unwrap();
+        st.execute("INSERT INTO outbox(id, draft_json, status) VALUES ('o2', '{\"html\":\"/api/v1/uploads/d4\"}', 'sent')", []).unwrap();
+        drop(st);
+
+        assert_eq!(sweep_uploads(&db, &dir, now).unwrap(), 2);
+        let left: Vec<String> =
+            db.state().prepare("SELECT id FROM uploads ORDER BY id").unwrap().query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect();
+        assert_eq!(left, ["b2", "c3", "e5"]);
+        assert!(!dir.join("a1").exists() && !dir.join("d4").exists() && dir.join("b2").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+

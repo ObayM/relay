@@ -4,6 +4,7 @@ mod db;
 mod imap;
 mod mime;
 mod ops;
+mod parts_cache;
 mod proxy;
 mod search;
 mod send;
@@ -49,6 +50,7 @@ async fn main() -> anyhow::Result<()> {
         engine: engine.clone(),
         proxy_key: proxy_key.clone(),
         images,
+        parts: parts_cache::PartCache::new(cfg.storage.data_dir.join("parts"), cfg.storage.attachment_cache_mb * 1024 * 1024)?,
         next_conn: Default::default(),
     });
 

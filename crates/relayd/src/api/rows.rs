@@ -156,12 +156,19 @@ pub struct PartInfo {
     pub mime: String,
     pub filename: Option<String>,
     pub encoding: Option<String>,
+    pub internal_date: Option<i64>,
+    pub size: Option<i64>,
 }
 
 pub fn part_info(conn: &Connection, id: i64, section: &str) -> Result<Option<PartInfo>> {
     Ok(conn
-        .prepare_cached("SELECT mime, filename, encoding FROM parts WHERE message_id = ? AND section = ?")?
-        .query_row(params![id, section], |r| Ok(PartInfo { mime: r.get(0)?, filename: r.get(1)?, encoding: r.get(2)? }))
+        .prepare_cached(
+            "SELECT p.mime, p.filename, p.encoding, m.internal_date, m.size FROM parts p
+             JOIN messages m ON m.id = p.message_id WHERE p.message_id = ? AND p.section = ?",
+        )?
+        .query_row(params![id, section], |r| {
+            Ok(PartInfo { mime: r.get(0)?, filename: r.get(1)?, encoding: r.get(2)?, internal_date: r.get(3)?, size: r.get(4)? })
+        })
         .optional()?)
 }
 

@@ -27,6 +27,7 @@ use crate::{
     db::Db,
     imap::{Engine, Job},
     mime, ops,
+    parts_cache::PartCache,
     proxy::{self, ImageCache, ProxyError},
 };
 
@@ -36,6 +37,7 @@ pub struct AppState {
     pub engine: Engine,
     pub proxy_key: Vec<u8>,
     pub images: ImageCache,
+    pub parts: crate::parts_cache::PartCache,
     pub next_conn: AtomicU64,
 }
 
@@ -218,8 +220,16 @@ async fn part(State(st): St, Path((id, section)): Path<(i64, String)>) -> ApiRes
     }
     let sec = section.clone();
     let info = mail(&st, move |c| rows::part_info(c, id, &sec)).await?.ok_or_else(AppError::not_found)?;
-    let data = fetch(&st, id, Some(section.clone())).await?;
-    let data = mime::decode_transfer(info.encoding.as_deref(), &data);
+    let key = PartCache::key(id, info.internal_date, info.size, &section);
+    let data = match st.parts.get(&key).await {
+        Some(d) => d,
+        None => {
+            let raw = fetch(&st, id, Some(section.clone())).await?;
+            let d = mime::decode_transfer(info.encoding.as_deref(), &raw);
+            st.parts.put(key, info.mime.clone(), d.clone());
+            d
+        }
+    };
 
     let declared = info.mime.to_ascii_lowercase();
     let token_ok = declared.split_once('/').is_some_and(|(a, b)| {

@@ -322,7 +322,7 @@ async fn read_cached(path: PathBuf) -> Option<Image> {
     .flatten()
 }
 
-fn store(dir: &Path, key: &str, content_type: &str, body: &[u8]) -> std::io::Result<()> {
+pub(crate) fn store(dir: &Path, key: &str, content_type: &str, body: &[u8]) -> std::io::Result<()> {
     static SEQ: AtomicU64 = AtomicU64::new(0);
     let tmp = dir.join(format!("{key}.tmp{}-{}", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed)));
     let res = (|| {
@@ -340,7 +340,7 @@ fn store(dir: &Path, key: &str, content_type: &str, body: &[u8]) -> std::io::Res
 }
 
 /// Deletes least recently used entries (oldest mtime first) until the total is within `cap`.
-fn evict(dir: &Path, cap: u64) -> std::io::Result<()> {
+pub(crate) fn evict(dir: &Path, cap: u64) -> std::io::Result<()> {
     let now = SystemTime::now();
     let mut entries = Vec::new();
     let mut total = 0u64;
