@@ -1,0 +1,18 @@
+#!/bin/sh
+# Opens a mailto: link in Relay: the installed Chrome app if there is one, else a Chrome app window.
+#   install -Dm755 relay-mailto ~/.local/bin/relay-mailto
+#   install -Dm644 relay-mailto.desktop ~/.local/share/applications/relay-mailto.desktop
+#   xdg-mime default relay-mailto.desktop x-scheme-handler/mailto
+set -eu
+origin=${RELAY_ORIGIN:-https://mail.obayy.dev}
+chrome=${RELAY_CHROME:-google-chrome-stable}
+link=$(python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "${1:-mailto:}")
+url="$origin/compose?mailto=$link"
+# Chrome's id for an installed app: sha256 of its manifest id, first 32 hex digits, 0-f mapped to a-p.
+id=$(printf '%s/' "$origin" | sha256sum | cut -c1-32 | tr '0-9a-f' 'a-p')
+entry=$(ls "$HOME"/.local/share/applications/chrome-"$id"-*.desktop 2>/dev/null | head -n1 || true)
+if [ -n "$entry" ]; then
+  profile=$(grep -o -- '--profile-directory=[^ ]*' "$entry" | head -n1 || true)
+  exec "$chrome" ${profile:+"$profile"} --app-id="$id" --app-launch-url-for-shortcuts-menu-item="$url"
+fi
+exec "$chrome" --app="$url"

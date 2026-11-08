@@ -1,12 +1,19 @@
 <script lang="ts">
+  import { openMailto } from '../lib/compose.svelte'
   import { linkify, splitPlainQuotes } from '../lib/plain'
 
   let { text, onHover }: { text: string; onHover: (url: string | null) => void } = $props()
 
   const blocks = $derived(splitPlainQuotes(text))
+
+  function mailto(e: MouseEvent, href: string | undefined) {
+    if (!href || !/^mailto:/i.test(href)) return
+    e.preventDefault()
+    void openMailto(href)
+  }
 </script>
 
-{#snippet lines(t: string)}{#each linkify(t) as s}{#if s.href}<a href={s.href} target="_blank" rel="noopener noreferrer" onmouseenter={() => onHover(s.href ?? null)} onmouseleave={() => onHover(null)}>{s.text}</a>{:else}{s.text}{/if}{/each}{/snippet}
+{#snippet lines(t: string)}{#each linkify(t) as s}{#if s.href}<a href={s.href} target="_blank" rel="noopener noreferrer" onclick={(e) => mailto(e, s.href)} onmouseenter={() => onHover(s.href ?? null)} onmouseleave={() => onHover(null)}>{s.text}</a>{:else}{s.text}{/if}{/each}{/snippet}
 
 <div class="plain">
   {#each blocks as b}

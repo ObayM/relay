@@ -50,4 +50,13 @@ describe('linkify', () => {
   it('returns plain text as one segment', () => {
     expect(linkify('nothing here')).toEqual([{ text: 'nothing here' }])
   })
+
+  it('links email addresses as mailto', () => {
+    expect(linkify('write to ali.h+x@mail.example.com.')).toEqual([
+      { text: 'write to ' },
+      { text: 'ali.h+x@mail.example.com', href: 'mailto:ali.h+x@mail.example.com' },
+      { text: '.' },
+    ])
+    expect(linkify('https://a.com/u@b.com')[0]).toEqual({ text: 'https://a.com/u@b.com', href: 'https://a.com/u@b.com' })
+  })
 })

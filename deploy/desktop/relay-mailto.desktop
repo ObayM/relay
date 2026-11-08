@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Relay
+Comment=Write mail in Relay
+Exec=sh -c "exec \\"\\$HOME/.local/bin/relay-mailto\\" \\"\\$1\\"" relay-mailto %u
+Icon=mail-send
+NoDisplay=true
+Terminal=false
+MimeType=x-scheme-handler/mailto;

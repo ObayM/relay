@@ -7,10 +7,10 @@
   import Trash from '@lucide/svelte/icons/trash'
   import X from '@lucide/svelte/icons/x'
   import { onMount, untrack } from 'svelte'
-  import { closeSession, compose, initCompose, openDraftMessage, openNew } from './lib/compose.svelte'
+  import { closeSession, compose, initCompose, openDraftMessage, openMailto, openNew } from './lib/compose.svelte'
   import { loadFirstFrame, watchInbox } from './lib/firstframe'
   import { getPref, readerMode, setPref, splitFraction, type ReaderMode } from './lib/prefs'
-  import { bodyHtml, parseLaunch } from './lib/mailto'
+  import { parseLaunch } from './lib/mailto'
   import type { Ctx } from './lib/palette'
   import { initOutbox, outboxCounts } from './lib/outbox.svelte'
   import { navigate, route } from './lib/router.svelte'
@@ -83,7 +83,9 @@
     initOutbox()
     initSearch()
     void reloadFolders()
+    const startUrl = location.href
     launch()
+    listenLaunches(startUrl)
     listenPush(openPushed)
     fetch('/api/v1/me', { headers: { 'X-Requested-With': 'XMLHttpRequest' }, credentials: 'same-origin' })
       .then((r) => {
@@ -130,15 +132,25 @@
     if (last) void openDraftMessage(last.id)
   }
 
-  function launch() {
-    const l = parseLaunch(location.pathname, location.search)
+  function launch(path = location.pathname, search = location.search) {
+    const l = parseLaunch(path, search)
     if (!l) return
-    history.replaceState({ folder: 'inbox' }, '', '/inbox')
-    if (l.kind === 'compose') {
-      const m = l.mailto
-      void openNew(m?.to ?? [], m ? { cc: m.cc, bcc: m.bcc, subject: m.subject, body: bodyHtml(m.body) } : {})
-    } else if (l.q) setQuery(l.q)
+    if (path === location.pathname) history.replaceState({ folder: 'inbox' }, '', '/inbox')
+    if (l.kind === 'compose') void openMailto(l.mailto)
+    else if (l.q) setQuery(l.q)
     else bar?.focus()
+  }
+
+  // With launch_handler focus-existing, a mailto link handed to the installed app lands here instead of opening a second window.
+  function listenLaunches(first: string) {
+    const lq = (window as Window & { launchQueue?: { setConsumer(cb: (p: { targetURL?: string }) => void): void } }).launchQueue
+    let skipped = false
+    lq?.setConsumer((p) => {
+      if (!p.targetURL) return
+      if (!skipped && p.targetURL === first) return void (skipped = true)
+      const u = new URL(p.targetURL)
+      launch(u.pathname, u.search)
+    })
   }
 
   function openPushed(id: number) {

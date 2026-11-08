@@ -1,6 +1,7 @@
 import { formatFullDate } from './dates'
 import { assemble, split, type DocParts } from './draftdoc'
 import type { Addr, Body, Draft, Identity, MessageHeader, OutboxItem, SendRequest } from './proto'
+import { bodyHtml, parseMailto, type Mailto } from './mailto'
 import { buildCompose, pickIdentity, type ComposeKind } from './reply'
 import { redirectToLogin, store } from './store'
 import { showToast, toast } from './undo.svelte'
@@ -148,6 +149,12 @@ export async function openNew(to: Addr[] = [], init: { cc?: Addr[]; bcc?: Addr[]
   const parts: DocParts = { body: init.body ?? '', signature: c.signature, quote: '' }
   const draft = blankDraft({ from: c.from, to, cc: init.cc ?? [], bcc: init.bcc ?? [], subject: init.subject ?? '', html: assemble(parts) })
   open({ kind: 'new', fresh: true, threadId: null, draft, parts, quoteOpen: false })
+}
+
+/** A `mailto:` link (clicked in a message, or handed over by the OS) opens a new message here. */
+export function openMailto(m: Mailto | string | null) {
+  const v = typeof m === 'string' ? parseMailto(m) : m
+  return openNew(v?.to ?? [], v ? { cc: v.cc, bcc: v.bcc, subject: v.subject, body: bodyHtml(v.body) } : {})
 }
 
 export async function openReply(kind: Exclude<ComposeKind, 'new'>, m: MessageHeader, body: Body | null, threadId: number | null) {

@@ -51,7 +51,7 @@ export function splitPlainQuotes(text: string): TextBlock[] {
   return out.map((b) => (b.quote ? { quote: true, text: b.text.replace(/^[ \t]*> ?/gm, '') } : b))
 }
 
-const URL_RE = /https?:\/\/[^\s<>"]+/g
+const URL_RE = /https?:\/\/[^\s<>"]+|(?:mailto:)?[\w.+-]+@[\w-]+(?:\.[\w-]+)+/gi
 
 export function linkify(text: string): Segment[] {
   const out: Segment[] = []
@@ -65,7 +65,7 @@ export function linkify(text: string): Segment[] {
       else break
     }
     if (m.index > pos) out.push({ text: text.slice(pos, m.index) })
-    out.push({ text: url, href: url })
+    out.push({ text: url, href: /^https?:/i.test(url) || /^mailto:/i.test(url) ? url : `mailto:${url}` })
     pos = m.index + url.length
   }
   if (pos < text.length) out.push({ text: text.slice(pos) })

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { openMailto } from '../lib/compose.svelte'
   import { buildSrcdoc } from '../lib/images'
   import { foldHtmlQuotes } from '../lib/quotes'
   import type { FrameTouch } from '../lib/swipe'
@@ -23,6 +24,12 @@
       onHover(a ? a.href : null)
     })
     doc.addEventListener('mouseleave', () => onHover(null))
+    doc.addEventListener('click', (e) => {
+      const a = (e.target as Element).closest?.('a[href]') as HTMLAnchorElement | null
+      if (!a || !/^mailto:/i.test(a.getAttribute('href') ?? '')) return
+      e.preventDefault()
+      void openMailto(a.getAttribute('href'))
+    })
     // Touches inside the frame never reach the reader, so pass them up for its swipe; skip mail that scrolls sideways.
     const pass = (kind: FrameTouch['kind']) => (e: TouchEvent) => {
       const el = doc.scrollingElement
