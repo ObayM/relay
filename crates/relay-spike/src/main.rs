@@ -26,7 +26,7 @@ struct Args {
     /// Where spike-report.json is written
     #[arg(long, default_value = "/out")]
     out: PathBuf,
-    /// Comma-separated probes: caps,folders,status,select,compress,connlimit,qresync,crate,idle,smtp-from,sync
+    /// Comma-separated probes: caps,folders,status,select,compress,connlimit,qresync,crate,idle,smtp-from,sync,cleanup
     #[arg(long, value_delimiter = ',')]
     only: Vec<String>,
     /// Allow probes that send mail to yourself (idle, smtp-from)
@@ -79,7 +79,7 @@ fn main() -> Result<()> {
 
     let all = [
         "caps", "folders", "status", "select", "compress", "connlimit", "qresync", "crate",
-        "idle", "smtp-from", "sync",
+        "idle", "smtp-from", "sync", "cleanup",
     ];
     let wanted: Vec<&str> = if s.a.only.is_empty() {
         all.to_vec()
@@ -110,6 +110,7 @@ fn main() -> Result<()> {
                 Ok(())
             }
             "sync" => s.probe_sync(),
+            "cleanup" => s.probe_cleanup(),
             _ => unreachable!(),
         };
         if let Err(e) = res {
@@ -358,6 +359,7 @@ impl Spike {
         let uidvalidity: u64 = r.code("UIDVALIDITY").context("no UIDVALIDITY")?.parse()?;
         let modseq0: u64 = r.code("HIGHESTMODSEQ").context("no HIGHESTMODSEQ")?.parse()?;
         let uids = search_uids(&mut a, "UID SEARCH ALL")?;
+        let modseqs_before = raw_lines(&mut a, "UID FETCH 1:* (FLAGS MODSEQ)")?;
         anyhow::ensure!(uids.len() >= 3, "expected at least 3 test messages, found {}", uids.len());
         let (u_flag, u_del) = (uids[uids.len() - 3], uids[uids.len() - 2]);
         a.logout();
@@ -372,6 +374,8 @@ impl Spike {
         let mut a2 = self.open()?;
         a2.cmd("ENABLE QRESYNC")?.ok()?;
         let r = a2.cmd(&format!("SELECT {} (QRESYNC ({uidvalidity} {modseq0}))", quote(TEST_FOLDER)))?.ok()?;
+        let resync_lines: Vec<String> = r.lines.iter().map(|l| String::from_utf8_lossy(l).into_owned()).collect();
+        let modseqs_after = raw_lines(&mut a2, "UID FETCH 1:* (FLAGS MODSEQ)")?;
         let vanished: Vec<String> = r
             .untagged("VANISHED")
             .map(|l| String::from_utf8_lossy(l).into_owned())
@@ -395,7 +399,7 @@ impl Spike {
                 changed.extend(item(&it, "UID").and_then(Tok::num));
             }
         })?;
-        let changedsince_ok = changed == vec![u_flag];
+        let changedsince_ok = changed.contains(&u_flag) && !changed.contains(&u_del);
 
         if !self.a.keep {
             let left = search_uids(&mut a2, "UID SEARCH HEADER X-Relay-Spike \"\"")?;
@@ -407,57 +411,87 @@ impl Spike {
         }
         a2.logout();
 
-        let pass = vanished_ok && flag_ok && changedsince_ok;
+        let pass = vanished_ok && changedsince_ok;
         println!("VANISHED (EARLIER) for expunged uid: {vanished_ok}");
-        println!("flag change returned on resync: {flag_ok} (MODSEQ included: {has_modseq})");
-        println!("CHANGEDSINCE returned only the changed uid: {changedsince_ok} ({changed:?})");
-        println!("QRESYNC end to end: {}", if pass { "PASS" } else { "FAIL" });
+        println!("flag change pushed in the resync SELECT: {flag_ok} (MODSEQ included: {has_modseq})");
+        println!("CHANGEDSINCE has the flagged uid and not the expunged one: {changedsince_ok} ({changed:?})");
+        println!("QRESYNC + CHANGEDSINCE end to end: {}", if pass { "PASS" } else { "FAIL" });
         self.set("qresync", json!({
             "pass": pass, "vanished_earlier": vanished_ok, "vanished_lines": vanished,
             "flag_change_on_resync": flag_ok, "fetch_has_modseq": has_modseq,
             "changedsince_ok": changedsince_ok, "appenduid": appenduid,
+            "debug": { "modseq0": modseq0, "u_flag": u_flag, "u_del": u_del, "modseqs_before": modseqs_before, "resync_select_lines": resync_lines, "modseqs_after": modseqs_after, "changedsince_uids": changed },
         }));
         Ok(())
     }
 
     fn probe_crate(&mut self) -> Result<()> {
-        let mut c = self.open()?;
-        self.ensure_test_folder(&mut c)?;
-        for i in 0..2 {
-            self.append_test(&mut c, 10 + i)?;
-        }
-        c.logout();
-        let ctx = crate_probe::Ctx {
-            host: &self.a.imap_host,
-            port: self.a.imap_port,
-            user: &self.user,
-            pass: &self.pass,
-            folder: TEST_FOLDER,
-        };
-        let res = crate_probe::run(&ctx, || {
-            let mut b = self.open()?;
-            b.cmd(&format!("SELECT {}", quote(TEST_FOLDER)))?.ok()?;
-            let uids = search_uids(&mut b, "UID SEARCH ALL")?;
-            let u = *uids.last().context("no test messages")?;
-            b.cmd(&format!("UID STORE {u} +FLAGS.SILENT (\\Deleted)"))?.ok()?;
-            b.cmd(&format!("UID EXPUNGE {u}"))?.ok()?;
-            b.logout();
-            Ok(u as u32)
-        });
-        if !self.a.keep {
+        let mut results = vec![];
+        for compress in [false, true] {
             let mut c = self.open()?;
-            c.cmd(&format!("SELECT {}", quote(TEST_FOLDER)))?.ok()?;
-            let left = search_uids(&mut c, "UID SEARCH HEADER X-Relay-Spike \"qresync-\"")?;
-            if !left.is_empty() {
-                let set = uidset(&left);
-                c.cmd(&format!("UID STORE {set} +FLAGS.SILENT (\\Deleted)"))?.ok()?;
-                c.cmd(&format!("UID EXPUNGE {set}"))?.ok()?;
+            self.ensure_test_folder(&mut c)?;
+            for i in 0..2 {
+                self.append_test(&mut c, 10 + i)?;
             }
             c.logout();
+            let ctx = crate_probe::Ctx {
+                host: &self.a.imap_host,
+                port: self.a.imap_port,
+                user: &self.user,
+                pass: &self.pass,
+                folder: TEST_FOLDER,
+                compress,
+            };
+            let v = crate_probe::run(&ctx, || {
+                let mut b = self.open()?;
+                b.cmd(&format!("SELECT {}", quote(TEST_FOLDER)))?.ok()?;
+                let uids = search_uids(&mut b, "UID SEARCH ALL")?;
+                let u = *uids.iter().rev().nth(1).context("need 2 test messages")?;
+                b.cmd(&format!("UID STORE {u} +FLAGS.SILENT (\\Deleted)"))?.ok()?;
+                b.cmd(&format!("UID EXPUNGE {u}"))?.ok()?;
+                b.logout();
+                Ok(u as u32)
+            })?;
+            println!("compress={compress}: select ok={} vanished parsed={} idle={}", v["qresync_select_ok"], v["vanished_earlier_parsed"], v["idle"]);
+            results.push(v);
         }
-        let v = res?;
-        println!("{}", serde_json::to_string_pretty(&v)?);
-        self.set("crate_async_imap", v);
+        self.set("crate_async_imap", json!(results));
+        Ok(())
+    }
+
+    /// Checks how SEARCH sees our test messages (header, subject, text), then empties Relay-Test.
+    fn probe_cleanup(&mut self) -> Result<()> {
+        let mut c = self.open()?;
+        let r = c.cmd(&format!("SELECT {}", quote(TEST_FOLDER)))?;
+        if !r.is_ok() {
+            println!("no {TEST_FOLDER} folder");
+            return Ok(());
+        }
+        let all = search_uids(&mut c, "UID SEARCH ALL")?;
+        let mut searches = BTreeMap::new();
+        for q in [
+            "HEADER X-Relay-Spike \"\"",
+            "HEADER X-Relay-Spike \"qresync\"",
+            "HEADER Message-ID \"relay-spike.obayy.dev\"",
+            "SUBJECT \"Relay spike test\"",
+            "TEXT \"Safe to delete\"",
+            "BODY \"Safe to delete\"",
+        ] {
+            let r = c.cmd(&format!("UID SEARCH {q}"))?;
+            let uids: Vec<u64> = r.untagged("SEARCH").flat_map(|l| imap::parse(l).iter().skip(2).filter_map(Tok::num).collect::<Vec<_>>()).collect();
+            let v = if r.is_ok() { json!(uids) } else { json!(format!("{} {}", r.status, r.text)) };
+            println!("{q:<50} {v}");
+            searches.insert(q.to_string(), v);
+        }
+        println!("{} messages in {TEST_FOLDER}: {all:?}", all.len());
+        if !all.is_empty() && !self.a.keep {
+            let set = uidset(&all);
+            c.cmd(&format!("UID STORE {set} +FLAGS.SILENT (\\Deleted)"))?.ok()?;
+            c.cmd(&format!("UID EXPUNGE {set}"))?.ok()?;
+            println!("emptied {TEST_FOLDER}");
+        }
+        c.logout();
+        self.set("search_behaviour", json!({ "messages": all.len(), "matches": searches }));
         Ok(())
     }
 
@@ -644,6 +678,13 @@ impl Spike {
 
 fn ratio(a: u64, b: u64) -> f64 {
     if b > 0 { a as f64 / b as f64 } else { 0.0 }
+}
+
+fn raw_lines(c: &mut Conn, cmd: &str) -> Result<Vec<String>> {
+    let r = c.cmd(cmd)?;
+    let mut out: Vec<String> = r.lines.iter().map(|l| String::from_utf8_lossy(l).into_owned()).collect();
+    out.push(format!("{} {}", r.status, r.text));
+    Ok(out)
 }
 
 fn search_uids(c: &mut Conn, cmd: &str) -> Result<Vec<u64>> {

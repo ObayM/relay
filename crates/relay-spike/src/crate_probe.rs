@@ -1,11 +1,14 @@
 //! Runs the must-have features through async-imap (the plan's first-choice crate).
 
-use std::{sync::Arc, time::Duration};
+use std::{fmt::Debug, sync::Arc, time::Duration};
 
 use anyhow::{Context, Result};
-use async_imap::{Client, imap_proto::Response};
+use async_imap::{Client, Session, imap_proto::Response};
 use serde_json::{Value, json};
-use tokio::net::TcpStream;
+use tokio::{
+    io::{AsyncRead, AsyncWrite},
+    net::TcpStream,
+};
 use tokio_rustls::{TlsConnector, rustls};
 
 pub struct Ctx<'a> {
@@ -14,7 +17,10 @@ pub struct Ctx<'a> {
     pub user: &'a str,
     pub pass: &'a str,
     pub folder: &'a str,
+    pub compress: bool,
 }
+
+type Tls = tokio_rustls::client::TlsStream<TcpStream>;
 
 pub fn run(ctx: &Ctx, expunge_one: impl FnOnce() -> Result<u32>) -> Result<Value> {
     tokio::runtime::Builder::new_current_thread()
@@ -23,7 +29,7 @@ pub fn run(ctx: &Ctx, expunge_one: impl FnOnce() -> Result<u32>) -> Result<Value
         .block_on(probe(ctx, expunge_one))
 }
 
-async fn probe(ctx: &Ctx<'_>, expunge_one: impl FnOnce() -> Result<u32>) -> Result<Value> {
+async fn login(ctx: &Ctx<'_>) -> Result<Session<Tls>> {
     let mut roots = rustls::RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     let config = rustls::ClientConfig::builder_with_provider(Arc::new(
@@ -38,23 +44,53 @@ async fn probe(ctx: &Ctx<'_>, expunge_one: impl FnOnce() -> Result<u32>) -> Resu
 
     let mut client = Client::new(tls);
     client.read_response().await?.context("no greeting")?;
-    let session = client.login(ctx.user, ctx.pass).await.map_err(|(e, _)| e)?;
+    Ok(client.login(ctx.user, ctx.pass).await.map_err(|(e, _)| e)?)
+}
 
-    let mut session = session.compress(|s| s).await.context("COMPRESS DEFLATE")?;
-    session.run_command_and_check_ok("ENABLE QRESYNC").await.context("ENABLE QRESYNC")?;
-
-    let mb = session.select_condstore(ctx.folder).await.context("select_condstore")?;
+async fn probe(ctx: &Ctx<'_>, expunge_one: impl FnOnce() -> Result<u32>) -> Result<Value> {
+    let mut first = login(ctx).await?;
+    first.run_command_and_check_ok("ENABLE QRESYNC").await?;
+    let mb = first.select_condstore(ctx.folder).await.context("select_condstore")?;
     let uidvalidity = mb.uid_validity.context("no uidvalidity")?;
     let modseq = mb.highest_modseq.context("no highest_modseq")?;
+    first.logout().await.ok();
 
     let expunged = expunge_one()?;
+    let delay: u64 = std::env::var("RESYNC_DELAY_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
+    tokio::time::sleep(Duration::from_secs(delay)).await;
 
+    let session = login(ctx).await?;
+    let mut out = if ctx.compress {
+        let s = session.compress(|s| s).await.context("COMPRESS DEFLATE")?;
+        resync_and_idle(s, ctx.folder, uidvalidity, modseq, expunged).await?
+    } else {
+        resync_and_idle(session, ctx.folder, uidvalidity, modseq, expunged).await?
+    };
+    out["compress"] = json!(ctx.compress);
+    out["resync_delay_secs"] = json!(delay);
+    out["select_condstore"] = json!({ "uidvalidity": uidvalidity, "highest_modseq": modseq });
+    Ok(out)
+}
+
+async fn resync_and_idle<T>(
+    mut session: Session<T>,
+    folder: &str,
+    uidvalidity: u32,
+    modseq: u64,
+    expunged: u32,
+) -> Result<Value>
+where
+    T: AsyncRead + AsyncWrite + Unpin + Debug + Send,
+{
+    session.run_command_and_check_ok("ENABLE QRESYNC").await.context("ENABLE QRESYNC")?;
     let id = session
-        .run_command(format!("SELECT \"{}\" (QRESYNC ({uidvalidity} {modseq}))", ctx.folder))
+        .run_command(format!("SELECT \"{folder}\" (QRESYNC ({uidvalidity} {modseq}))"))
         .await?;
     let mut vanished_earlier = false;
     let mut status_ok = false;
+    let mut seen = vec![];
     while let Some(r) = session.read_response().await? {
+        seen.push(format!("{:?}", r.parsed()));
         match r.parsed() {
             Response::Vanished { earlier, uids } => {
                 if *earlier && uids.iter().any(|u| u.contains(&expunged)) {
@@ -80,11 +116,10 @@ async fn probe(ctx: &Ctx<'_>, expunge_one: impl FnOnce() -> Result<u32>) -> Resu
 
     Ok(json!({
         "crate": "async-imap 0.12 (runtime-tokio, compress)",
-        "compress": true,
-        "enable_qresync": true,
-        "select_condstore": { "uidvalidity": uidvalidity, "highest_modseq": modseq },
         "qresync_select_ok": status_ok,
         "vanished_earlier_parsed": vanished_earlier,
+        "expunged_uid": expunged,
+        "qresync_select_responses": seen,
         "idle": idle_result,
     }))
 }
