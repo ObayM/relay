@@ -79,7 +79,7 @@
 {:else}
   <article class="msg">
     <button class="head" onclick={onToggle}>
-      <span class="who">{fullName(m.from)} <span class="addr">&lt;{addr}&gt;</span></span>
+      <span class="who">{fullName(m.from)}{#if m.from?.name}{" "}<span class="addr">&lt;{addr}&gt;</span>{/if}</span>
       <span class="when">{m.date ? formatFullDate(m.date) : ''}</span>
       {#if recipients}<span class="to">to {recipients}</span>{/if}
     </button>

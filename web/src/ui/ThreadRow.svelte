@@ -59,14 +59,14 @@
           <span class="date">{row.date ? formatListDate(row.date, now) : ''}</span>
         </div>
         <div class="l2">
-          <span class="text"><span class="subj">{row.subject || '(no subject)'}</span><span class="snip"> · {row.snippet ?? ''}</span></span>
+          <span class="text"><span class="subj">{row.subject || '(no subject)'}</span><span class="snip">{' · '}{row.snippet ?? ''}</span></span>
           {#if row.attach}<Paperclip size={14} strokeWidth={1.5} />{/if}
           {#if row.starred}<Star size={14} strokeWidth={1.5} class="star" />{/if}
         </div>
       </div>
     {:else}
       <span class="from">{senderSummary(row.participants, row.count, me)}</span>
-      <span class="text"><span class="subj">{row.subject || '(no subject)'}</span><span class="snip"> · {row.snippet ?? ''}</span></span>
+      <span class="text"><span class="subj">{row.subject || '(no subject)'}</span><span class="snip">{' · '}{row.snippet ?? ''}</span></span>
       {#if row.attach}<Paperclip size={16} strokeWidth={1.5} />{/if}
       {#if row.starred}<Star size={16} strokeWidth={1.5} class="star" />{/if}
       <span class="date">{row.date ? formatListDate(row.date, now) : ''}</span>
