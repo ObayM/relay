@@ -12,6 +12,8 @@
   import type { Body, MessageHeader, Part } from '../lib/proto'
   import { domainOf, formatSize, fullName, shortName } from '../lib/senders'
   import { store } from '../lib/store'
+  import { loadUnsubscribed, unsubscribe, unsubscribed } from '../lib/unsubscribe.svelte'
+  import Confirm from './Confirm.svelte'
   import HtmlBody from './HtmlBody.svelte'
   import PlainBody from './PlainBody.svelte'
 
@@ -60,7 +62,16 @@
     })
   })
 
+  let confirming = $state(false)
+
+  $effect(() => {
+    if (expanded && m.can_unsubscribe) void loadUnsubscribed()
+  })
+
   const addr = $derived(m.from?.addr ?? '')
+  const unsubAt = $derived(unsubscribed.by[addr.toLowerCase()] ?? null)
+  const canUnsub = $derived(m.can_unsubscribe && !unsubAt)
+  const stillComing = $derived(unsubAt != null && (m.date ?? 0) > unsubAt)
   const hue = $derived(avatarHue((m.from?.addr ?? '').toLowerCase()))
   const ini = $derived(initials(m.from?.name, m.from?.addr ?? ''))
   const remote = $derived(!!body?.safe_html && hasRemoteImages(body.safe_html))
@@ -88,11 +99,12 @@
 {:else}
   <article class="msg">
     <div class="actions">
+      {#if canUnsub}<button class="unsub" onclick={() => (confirming = true)}>Unsubscribe</button>{/if}
       <button onclick={() => onReply('reply')} aria-label="Reply" title="Reply (r)"><Reply size={16} strokeWidth={1.5} /></button>
       <button onclick={() => onReply('reply_all')} aria-label="Reply all" title="Reply all (a)"><ReplyAll size={16} strokeWidth={1.5} /></button>
       <button onclick={() => onReply('forward')} aria-label="Forward" title="Forward (f)"><Forward size={16} strokeWidth={1.5} /></button>
     </div>
-    <button class="head" onclick={onToggle}>
+    <button class="head" class:wide={canUnsub} onclick={onToggle}>
       <span class="avatar" style="--h: {hue}">{ini}</span>
       <span class="meta">
         <span class="l1"><span class="who">{fullName(m.from)}</span>{#if m.from?.name}<span class="addr">{addr}</span>{/if}</span>
@@ -100,6 +112,10 @@
       </span>
     </button>
     <div class="content">
+    {#if canUnsub}<button class="unsub phone" onclick={() => (confirming = true)}>Unsubscribe</button>{/if}
+    {#if stillComing && unsubAt}
+      <div class="banner">You unsubscribed on {new Date(unsubAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}, but mail is still coming</div>
+    {/if}
 
     {#if gated}
       <div class="banner">
@@ -135,6 +151,19 @@
     {/if}
     </div>
   </article>
+{/if}
+
+{#if confirming}
+  <Confirm
+    title="Unsubscribe from {fullName(m.from)}?"
+    body="Relay asks {domainOf(addr)} to stop sending you this mail. It may take a few days to take effect."
+    confirmLabel="Unsubscribe"
+    onConfirm={() => {
+      confirming = false
+      void unsubscribe(m.id, fullName(m.from))
+    }}
+    onCancel={() => (confirming = false)}
+  />
 {/if}
 
 <style>
@@ -201,6 +230,42 @@
     .actions button {
       width: 44px;
       height: 44px;
+    }
+  }
+  .actions .unsub {
+    width: auto;
+    height: 24px;
+    margin: 2px 8px 0 0;
+    padding: 0 10px;
+    border-radius: 999px;
+    box-shadow: 0 0 0 1px var(--border);
+    font-size: 12px;
+    font-weight: 500;
+  }
+  .unsub.phone {
+    display: none;
+  }
+  .head.wide {
+    padding-right: 210px;
+  }
+  @media (max-width: 899px) {
+    .actions .unsub {
+      display: none;
+    }
+    .head.wide {
+      padding-right: 136px;
+    }
+    .unsub.phone {
+      display: inline-flex;
+      align-items: center;
+      height: 32px;
+      margin: 0 0 10px;
+      padding: 0 12px;
+      border-radius: 999px;
+      box-shadow: 0 0 0 1px var(--border);
+      color: var(--text-2);
+      font-size: 13px;
+      font-weight: 500;
     }
   }
   .avatar.sm {

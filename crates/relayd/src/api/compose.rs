@@ -34,7 +34,7 @@ pub fn routes() -> Router<Arc<AppState>> {
         .route("/outbox/{id}/send-now", post(send_now))
 }
 
-fn ctx(st: &AppState) -> send::Ctx {
+pub(super) fn ctx(st: &AppState) -> send::Ctx {
     send::Ctx { db: st.db.clone(), cfg: st.cfg.clone(), engine: st.engine.clone(), proxy_key: st.proxy_key.clone() }
 }
 
@@ -46,7 +46,7 @@ fn conflict(msg: &str) -> AppError {
     AppError(StatusCode::CONFLICT, "conflict", msg.into())
 }
 
-fn new_id() -> anyhow::Result<String> {
+pub(super) fn new_id() -> anyhow::Result<String> {
     Ok(random_bytes(16)?.iter().map(|b| format!("{b:02x}")).collect())
 }
 

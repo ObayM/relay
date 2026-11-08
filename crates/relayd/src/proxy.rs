@@ -122,21 +122,8 @@ impl ImageCache {
         Ok(img)
     }
 
-    /// Scheme check plus a check of literal IP hosts, which never reach the DNS resolver.
     fn vet_url(&self, url: &str) -> Result<Url, ProxyError> {
-        let parsed = Url::parse(url).map_err(|_| ProxyError::Forbidden)?;
-        if !matches!(parsed.scheme(), "http" | "https") {
-            return Err(ProxyError::Forbidden);
-        }
-        let host = parsed.host_str().ok_or(ProxyError::Forbidden)?;
-        let literal = host.trim_start_matches('[').trim_end_matches(']').parse::<IpAddr>();
-        if let Ok(ip) = literal
-            && !self.allow_private
-            && !is_public_ip(ip)
-        {
-            return Err(ProxyError::Forbidden);
-        }
-        Ok(parsed)
+        vet_url(url, self.allow_private)
     }
 
     async fn fetch(&self, mut url: Url) -> Result<Image, ProxyError> {
@@ -220,6 +207,36 @@ fn map_reqwest_err(e: reqwest::Error) -> ProxyError {
         return ProxyError::Upstream("timeout".into());
     }
     ProxyError::Upstream(e.without_url().to_string())
+}
+
+/// Scheme check plus a check of literal IP hosts, which never reach the DNS resolver.
+pub fn vet_url(url: &str, allow_private: bool) -> Result<Url, ProxyError> {
+    let parsed = Url::parse(url).map_err(|_| ProxyError::Forbidden)?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err(ProxyError::Forbidden);
+    }
+    let host = parsed.host_str().ok_or(ProxyError::Forbidden)?;
+    let literal = host.trim_start_matches('[').trim_end_matches(']').parse::<IpAddr>();
+    if let Ok(ip) = literal
+        && !allow_private
+        && !is_public_ip(ip)
+    {
+        return Err(ProxyError::Forbidden);
+    }
+    Ok(parsed)
+}
+
+/// The same SSRF guard as the image proxy, for other outbound requests (one-click unsubscribe). Pair it with `vet_url`.
+pub fn guarded_client(allow_private: bool, timeout: Duration) -> anyhow::Result<Client> {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    Ok(Client::builder()
+        .user_agent("Mozilla/5.0 (compatible; Relay)")
+        .redirect(redirect::Policy::limited(3))
+        .no_proxy()
+        .timeout(timeout)
+        .connect_timeout(CONNECT_TIMEOUT)
+        .dns_resolver(Arc::new(SafeResolver { allow_private }))
+        .build()?)
 }
 
 /// Resolves and refuses the whole host if any address is non-public, so reqwest only ever
