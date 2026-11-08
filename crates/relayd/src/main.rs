@@ -8,7 +8,14 @@ mod proxy;
 
 use std::sync::{Arc, atomic::Ordering};
 
-use axum::{Json, Router, extract::State, routing::get};
+use axum::{
+    Json, Router,
+    extract::{Request, State},
+    http::{HeaderValue, header},
+    middleware::{self, Next},
+    response::Response,
+    routing::get,
+};
 use relay_proto::{Health, HealthStatus};
 use tower_http::services::{ServeDir, ServeFile};
 use tracing_subscriber::EnvFilter;
@@ -47,11 +54,28 @@ async fn main() -> anyhow::Result<()> {
         .route("/health", get(health))
         .with_state(engine.status.clone())
         .merge(api::router(state))
-        .fallback_service(spa);
+        .merge(Router::new().fallback_service(spa).layer(middleware::from_fn(shell_headers)));
 
     let listener = tokio::net::TcpListener::bind(cfg.server.listen).await?;
     axum::serve(listener, app).with_graceful_shutdown(shutdown()).await?;
     Ok(())
+}
+
+const CSP: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; \
+    img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; frame-src 'self' blob:; worker-src 'self'; \
+    object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+
+/// PLAN 8.15: the CSP also covers the srcdoc mail iframes. Hashed assets are immutable, everything else revalidates.
+async fn shell_headers(req: Request, next: Next) -> Response {
+    let immutable = req.uri().path().starts_with("/assets/");
+    let mut res = next.run(req).await;
+    let ok = res.status().is_success();
+    let h = res.headers_mut();
+    h.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(CSP));
+    h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    let cache = if immutable && ok { "public, max-age=31536000, immutable" } else { "no-cache" };
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
+    res
 }
 
 async fn shutdown() {
