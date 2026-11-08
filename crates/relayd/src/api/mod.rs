@@ -94,7 +94,8 @@ pub fn router(st: Arc<AppState>) -> Router {
         .route("/sync/changes", get(changes))
         .route("/search", get(search))
         .route("/ws", get(ws::handler))
-        .merge(compose::routes());
+        .merge(compose::routes())
+        .fallback(|| async { AppError::not_found() });
     Router::new()
         .nest("/api/v1", api)
         .route("/proxy/img/{sig}/{url}", get(image))
