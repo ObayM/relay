@@ -39,7 +39,7 @@ struct OpArgs {
     deletes: Vec<(i64, u32)>,
 }
 
-const MOVES: &[&str] = &["archive", "trash", "spam", "not_spam", "move"];
+const MOVES: &[&str] = &["archive", "trash", "spam", "not_spam", "move", "snooze", "unsnooze"];
 
 fn role_folder(conn: &Connection, role: &str) -> Result<Option<i64>> {
     Ok(conn.query_row("SELECT id FROM folders WHERE role = ?", [role], |r| r.get(0)).optional()?)
@@ -53,6 +53,8 @@ fn folder_role(conn: &Connection, id: i64) -> Result<Option<String>> {
 fn targets(conn: &Connection, req: &ActionRequest) -> Result<Vec<(i64, i64, i64)>> {
     let in_folder = MOVES.contains(&req.op.as_str()) || req.op == "delete_forever";
     let mut out = vec![];
+    // Unsnooze always takes the thread out of Snoozed, whatever folder the user is looking at.
+    let folder = if req.op == "unsnooze" { role_folder(conn, "snoozed")? } else { req.folder_id };
     for &t in &req.thread_ids {
         let sql = match (req.op.as_str(), in_folder) {
             ("star", _) => "SELECT id, folder_id, flags FROM messages WHERE thread_id = ?1 ORDER BY date DESC, id DESC LIMIT 1",
@@ -62,7 +64,7 @@ fn targets(conn: &Connection, req: &ActionRequest) -> Result<Vec<(i64, i64, i64)
         };
         let mut q = conn.prepare_cached(sql)?;
         let rows = if in_folder {
-            let folder = req.folder_id.ok_or_else(|| anyhow!("folder_id is required to {} threads", req.op))?;
+            let folder = folder.ok_or_else(|| anyhow!("folder_id is required to {} threads", req.op))?;
             q.query_map(params![t, folder], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?
         } else {
             q.query_map(params![t], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?
@@ -104,13 +106,19 @@ pub fn apply(db: &Db, req: &ActionRequest) -> Result<(bool, i64), Rejected> {
     let mut args = OpArgs { message_ids: rows.iter().map(|r| r.0).collect(), ..Default::default() };
     let mut threads = vec![];
     let op = req.op.as_str();
+    let until = match (op, req.args.until) {
+        ("snooze", Some(t)) if t > now_ms() => Some(t),
+        ("snooze", _) => return Err(Rejected::BadRequest("snooze needs a wake time in the future".into())),
+        _ => None,
+    };
     match op {
         _ if MOVES.contains(&op) => {
             let target = match op {
                 "archive" => role_folder(&tx, "archive")?,
                 "trash" => role_folder(&tx, "trash")?,
                 "spam" => role_folder(&tx, "spam")?,
-                "not_spam" => role_folder(&tx, "inbox")?,
+                "not_spam" | "unsnooze" => role_folder(&tx, "inbox")?,
+                "snooze" => role_folder(&tx, "snoozed")?,
                 _ => req.args.folder_id,
             }
             .ok_or_else(|| Rejected::BadRequest(format!("no target folder for {op}")))?;
@@ -131,6 +139,20 @@ pub fn apply(db: &Db, req: &ActionRequest) -> Result<(bool, i64), Rejected> {
                     log_change(&tx, "message", *id, "upsert")?;
                 }
             }
+            if op == "snooze" || op == "unsnooze" {
+                let mut q = tx
+                    .prepare_cached(
+                        "UPDATE threads SET snooze_until = ?1,
+                            bumped_at = CASE WHEN ?1 IS NULL THEN ?2 ELSE bumped_at END,
+                            badge = CASE WHEN ?3 THEN 'snoozed' ELSE badge END
+                         WHERE id = ?4",
+                    )
+                    .map_err(anyhow::Error::from)?;
+                for &t in &req.thread_ids {
+                    q.execute(params![until, now_ms(), op == "unsnooze" && req.args.wake, t]).map_err(anyhow::Error::from)?;
+                    threads.push(t);
+                }
+            }
         }
         "read" | "unread" | "star" | "unstar" => {
             let bit = if op.ends_with("read") { store::SEEN } else { store::FLAGGED };
@@ -141,6 +163,14 @@ pub fn apply(db: &Db, req: &ActionRequest) -> Result<(bool, i64), Rejected> {
                 if new != flags {
                     args.prev_flags.push((id, flags));
                     threads.extend(set_flags(&tx, id, new)?);
+                }
+            }
+            if op == "read" {
+                let mut q = tx.prepare_cached("UPDATE threads SET badge = NULL WHERE id = ? AND badge IS NOT NULL").map_err(anyhow::Error::from)?;
+                for &t in &req.thread_ids {
+                    if q.execute([t]).map_err(anyhow::Error::from)? > 0 {
+                        threads.push(t);
+                    }
                 }
             }
         }
@@ -164,7 +194,6 @@ pub fn apply(db: &Db, req: &ActionRequest) -> Result<(bool, i64), Rejected> {
                 threads.extend(thread_id);
             }
         }
-        "snooze" | "unsnooze" => return Err(Rejected::BadRequest("snooze arrives in phase 3".into())),
         _ => return Err(Rejected::BadRequest(format!("unknown op {op}"))),
     }
     thread::recompute(&tx, threads)?;
@@ -172,8 +201,20 @@ pub fn apply(db: &Db, req: &ActionRequest) -> Result<(bool, i64), Rejected> {
 
     // mail.db commits first: if state.db fails, the next sync puts the server's truth back.
     let seq = max_seq(&tx)?;
+    let keys: Vec<String> =
+        if op == "snooze" || op == "unsnooze" { req.thread_ids.iter().map(|&t| snooze_key(&tx, t)).collect::<Result<_>>()? } else { vec![] };
     let state = db.state();
     tx.commit().map_err(anyhow::Error::from)?;
+    for k in &keys {
+        match until {
+            Some(t) => state.execute(
+                "INSERT OR REPLACE INTO snoozes(thread_root_msgid, until, created_at) VALUES (?, ?, ?)",
+                params![k, t, now_ms()],
+            ),
+            None => state.execute("DELETE FROM snoozes WHERE thread_root_msgid = ?", [k]),
+        }
+        .map_err(anyhow::Error::from)?;
+    }
     state
         .execute(
             "INSERT INTO pending_ops(op_id, kind, args_json, status, attempts, created_at) VALUES (?, ?, ?, 'queued', 0, ?)",
@@ -181,6 +222,100 @@ pub fn apply(db: &Db, req: &ActionRequest) -> Result<(bool, i64), Rejected> {
         )
         .map_err(anyhow::Error::from)?;
     Ok((true, seq))
+}
+
+/// Snoozes outlive thread ids (a resync can renumber threads), so they're keyed on the first message's Message-ID.
+fn snooze_key(conn: &Connection, thread_id: i64) -> Result<String> {
+    let msgid: Option<String> = conn
+        .query_row("SELECT msgid FROM messages WHERE thread_id = ? AND msgid IS NOT NULL ORDER BY date, id LIMIT 1", [thread_id], |r| r.get(0))
+        .optional()?;
+    Ok(msgid.unwrap_or_else(|| format!("thread:{thread_id}")))
+}
+
+fn snooze_thread(conn: &Connection, key: &str) -> Result<Option<i64>> {
+    if let Some(id) = key.strip_prefix("thread:") {
+        return Ok(id.parse().ok());
+    }
+    Ok(conn.query_row("SELECT thread_id FROM messages WHERE msgid = ? AND thread_id IS NOT NULL LIMIT 1", [key], |r| r.get(0)).optional()?)
+}
+
+pub async fn snooze_loop(db: Db, jobs: tokio::sync::mpsc::UnboundedSender<crate::imap::Job>) {
+    loop {
+        tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+        let d = db.clone();
+        match tokio::task::spawn_blocking(move || wake_snoozes(&d, now_ms())).await {
+            Ok(Ok(0)) => {}
+            Ok(Ok(n)) => {
+                tracing::info!(n, "snoozed threads woke");
+                let _ = jobs.send(crate::imap::Job::Ops);
+            }
+            Ok(Err(e)) => tracing::warn!(error = format!("{e:#}"), "snooze wake failed"),
+            Err(e) => tracing::warn!(error = format!("{e:#}"), "snooze wake failed"),
+        }
+    }
+}
+
+/// PLAN 7.16: wakes snoozes that are due, and unsnoozes any snoozed thread that got new mail in INBOX.
+pub fn wake_snoozes(db: &Db, now: i64) -> Result<usize> {
+    let due: Vec<String> = db
+        .state()
+        .prepare("SELECT thread_root_msgid FROM snoozes WHERE until <= ?")?
+        .query_map([now], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut wake: Vec<(i64, Option<String>)> = vec![];
+    {
+        let conn = db.mail();
+        for k in due {
+            match snooze_thread(&conn, &k)? {
+                Some(t) => wake.push((t, Some(k))),
+                None => {
+                    db.state().execute("DELETE FROM snoozes WHERE thread_root_msgid = ?", [&k])?;
+                }
+            }
+        }
+        if let Some(inbox) = role_folder(&conn, "inbox")? {
+            let replied: Vec<i64> = conn
+                .prepare(
+                    "SELECT t.id FROM threads t WHERE t.snooze_until IS NOT NULL
+                     AND EXISTS (SELECT 1 FROM messages m WHERE m.thread_id = t.id AND m.folder_id = ?)",
+                )?
+                .query_map([inbox], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            for t in replied {
+                if !wake.iter().any(|w| w.0 == t) {
+                    wake.push((t, None));
+                }
+            }
+        }
+    }
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let mut n = 0;
+    for (t, key) in wake {
+        let req = ActionRequest {
+            op_id: format!("wake-{t}-{now}-{}", SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)),
+            op: "unsnooze".into(),
+            thread_ids: vec![t],
+            message_ids: vec![],
+            folder_id: None,
+            args: relay_proto::ActionArgs { wake: true, ..Default::default() },
+        };
+        match apply(db, &req) {
+            Ok((applied, _)) => n += applied as usize,
+            // Nothing left in Snoozed (moved away by hand): just forget the snooze.
+            Err(Rejected::NotFound(_)) => {
+                let conn = db.mail();
+                conn.execute("UPDATE threads SET snooze_until = NULL WHERE id = ?", [t])?;
+                log_change(&conn, "thread", t, "upsert")?;
+                let k = match key {
+                    Some(k) => k,
+                    None => snooze_key(&conn, t)?,
+                };
+                db.state().execute("DELETE FROM snoozes WHERE thread_root_msgid = ?", [k])?;
+            }
+            Err(Rejected::BadRequest(m)) => bail!("waking thread {t}: {m}"),
+        }
+    }
+    Ok(n)
 }
 
 fn set_flags(conn: &Connection, id: i64, flags: i64) -> Result<Option<i64>> {
@@ -400,6 +535,12 @@ async fn revert(w: &mut Worker, kind: &str, a: &OpArgs, op_id: &str) -> Result<(
         }
         for &(id, flags) in &a.prev_flags {
             threads.extend(set_flags(&tx, id, flags)?);
+        }
+        if kind == "snooze" {
+            // The thread stays visible where it was, so drop its wake time; the scheduler forgets the orphan snooze.
+            for &t in &threads {
+                tx.execute("UPDATE threads SET snooze_until = NULL WHERE id = ?", [t])?;
+            }
         }
         resync.extend(a.deletes.iter().map(|d| d.0));
         thread::recompute(&tx, threads)?;

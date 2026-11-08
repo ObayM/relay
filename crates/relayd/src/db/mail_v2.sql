@@ -1,0 +1,3 @@
+ALTER TABLE threads ADD COLUMN snooze_until INTEGER;
+ALTER TABLE threads ADD COLUMN bumped_at INTEGER;
+ALTER TABLE threads ADD COLUMN badge TEXT;

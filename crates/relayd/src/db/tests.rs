@@ -264,3 +264,49 @@ fn state_backup_keeps_14() {
     assert_eq!(names[0], "state-20000108.db");
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn snooze_wakes_bumps_and_unsnoozes_on_reply() {
+    let (db, inbox, _) = setup();
+    let snoozed = store::upsert_folder(&db.mail(), "Snoozed", "Snoozed", Some("snoozed"), Some("/"), true).unwrap();
+    let t = insert(&db.mail(), msg(inbox, 1, "a@x", &[], "ali@x.com", "Plans", 1000, 0));
+    let now = crate::db::now_ms();
+    let snooze = |id: &str, until: i64| {
+        let mut a = action(id, "snooze", t, Some(inbox));
+        a.args.until = Some(until);
+        crate::ops::apply(&db, &a)
+    };
+    assert!(matches!(snooze("s0", now - 1), Err(crate::ops::Rejected::BadRequest(_))));
+    snooze("s1", now + 60_000).unwrap();
+    let c = || db.mail();
+    assert_eq!(count(&c(), &format!("SELECT count(*) FROM messages WHERE folder_id = {snoozed}")), 1);
+    assert_eq!(count(&c(), "SELECT snooze_until FROM threads"), now + 60_000);
+    assert_eq!(count(&db.state(), "SELECT count(*) FROM snoozes WHERE thread_root_msgid = 'a@x'"), 1);
+
+    assert_eq!(crate::ops::wake_snoozes(&db, now).unwrap(), 0);
+    assert_eq!(crate::ops::wake_snoozes(&db, now + 61_000).unwrap(), 1);
+    assert_eq!(count(&c(), &format!("SELECT count(*) FROM messages WHERE folder_id = {inbox}")), 1);
+    assert_eq!(count(&c(), "SELECT count(*) FROM threads WHERE snooze_until IS NULL AND badge = 'snoozed'"), 1);
+    assert_eq!(count(&db.state(), "SELECT count(*) FROM snoozes"), 0);
+    // Bumped: the inbox row sorts by the wake time, not the 1000 ms message date.
+    assert!(count(&c(), &format!("SELECT sort_date FROM thread_folders WHERE folder_id = {inbox}")) >= now);
+
+    crate::ops::apply(&db, &action("r1", "read", t, None)).unwrap();
+    assert_eq!(count(&c(), "SELECT count(*) FROM threads WHERE badge IS NULL"), 1);
+
+    // A reply landing in INBOX while snoozed brings the rest back right away.
+    snooze("s2", now + 3_600_000).unwrap();
+    insert(&db.mail(), msg(inbox, 2, "b@x", &["a@x"], "ali@x.com", "Re: Plans", 2000, 0));
+    assert_eq!(crate::ops::wake_snoozes(&db, now).unwrap(), 1);
+    assert_eq!(count(&c(), &format!("SELECT count(*) FROM messages WHERE folder_id = {inbox}")), 2);
+    assert_eq!(count(&db.state(), "SELECT count(*) FROM snoozes"), 0);
+
+    // Moved out of Snoozed by hand: the due snooze is just forgotten.
+    snooze("s3", now + 60_000).unwrap();
+    let archive = store::upsert_folder(&db.mail(), "Archive", "Archive", Some("archive"), Some("/"), true).unwrap();
+    crate::ops::apply(&db, &action("a1", "archive", t, Some(snoozed))).unwrap();
+    assert_eq!(crate::ops::wake_snoozes(&db, now + 61_000).unwrap(), 0);
+    assert_eq!(count(&c(), &format!("SELECT count(*) FROM messages WHERE folder_id = {archive}")), 2);
+    assert_eq!(count(&c(), "SELECT count(*) FROM threads WHERE snooze_until IS NULL"), 1);
+    assert_eq!(count(&db.state(), "SELECT count(*) FROM snoozes"), 0);
+}

@@ -72,6 +72,11 @@ pub struct Thread {
     pub starred: bool,
     pub has_attachments: bool,
     pub folders: Vec<ThreadFolder>,
+    #[serde(default)]
+    pub snooze_until: Option<i64>,
+    /// Why the thread was put back on top: "snoozed" (woke up) or "no_reply" (follow-up due). Cleared on read.
+    #[serde(default)]
+    pub badge: Option<String>,
 }
 
 /// Message flag bits.
@@ -181,6 +186,12 @@ pub struct Snapshot {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ActionArgs {
     pub folder_id: Option<i64>,
+    /// Snooze: wake time, unix ms.
+    #[serde(default)]
+    pub until: Option<i64>,
+    /// Unsnooze: set by the scheduler so the thread comes back with a "snoozed" badge.
+    #[serde(default)]
+    pub wake: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

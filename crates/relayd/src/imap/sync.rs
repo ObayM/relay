@@ -45,12 +45,19 @@ impl Worker {
 
     /// PLAN 7.5: LIST, roles from special-use flags then names, drop folders that are gone.
     pub async fn discover(&mut self) -> Result<()> {
-        let names: Vec<Name> = self.s.list(Some(""), Some("*")).await?.try_collect().await?;
+        let mut names: Vec<Name> = self.s.list(Some(""), Some("*")).await?.try_collect().await?;
+        let attrs_of = |n: &Name| n.attributes().iter().map(|a| format!("{a:?}")).collect::<Vec<String>>();
+        if !names.iter().any(|n| role_of(n.name(), &attrs_of(n)) == Some("snoozed")) {
+            // PLAN 7.16: snoozed mail lives in a real folder so webmail shows the same state.
+            self.s.create("Snoozed").await.context("creating the Snoozed folder")?;
+            tracing::info!("created the Snoozed folder");
+            names = self.s.list(Some(""), Some("*")).await?.try_collect().await?;
+        }
         let conn = self.db.mail();
         let tx = conn.unchecked_transaction()?;
         let mut seen = BTreeSet::new();
         for n in &names {
-            let attrs: Vec<String> = n.attributes().iter().map(|a| format!("{a:?}")).collect();
+            let attrs = attrs_of(n);
             let path = n.name();
             let delim = n.delimiter();
             let selectable = !attrs.iter().any(|a| a == "NoSelect" || a.contains("NonExistent"));

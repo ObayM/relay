@@ -26,7 +26,9 @@ pub fn folder(conn: &Connection, id: i64) -> Result<Option<Folder>> {
 
 const THREAD_COLS: &str = "t.id, t.subject, t.first_date, t.last_date, t.participants_json, t.message_count,
     t.unread_count, t.starred, t.has_attachments,
-    (SELECT snippet FROM messages m WHERE m.thread_id = t.id ORDER BY m.date DESC LIMIT 1)";
+    (SELECT snippet FROM messages m WHERE m.thread_id = t.id ORDER BY m.date DESC LIMIT 1), t.snooze_until, t.badge";
+/// Index of the first column a query adds after THREAD_COLS.
+const AFTER_THREAD: usize = 12;
 
 fn thread_row(r: &Row) -> rusqlite::Result<Thread> {
     Ok(Thread {
@@ -41,6 +43,8 @@ fn thread_row(r: &Row) -> rusqlite::Result<Thread> {
         has_attachments: r.get::<_, Option<i64>>(8)?.unwrap_or(0) != 0,
         snippet: r.get(9)?,
         folders: vec![],
+        snooze_until: r.get(10)?,
+        badge: r.get(11)?,
     })
 }
 
@@ -71,7 +75,7 @@ pub fn thread_page(conn: &Connection, folder: i64, cursor: Option<(i64, i64)>, l
          ORDER BY tf.sort_date DESC, tf.thread_id DESC LIMIT ?"
     ))?;
     let rows: Vec<(Thread, i64)> = q
-        .query_map(params![folder, d, d, id, limit as i64], |r| Ok((thread_row(r)?, r.get::<_, i64>(10)?)))?
+        .query_map(params![folder, d, d, id, limit as i64], |r| Ok((thread_row(r)?, r.get::<_, i64>(AFTER_THREAD)?)))?
         .collect::<rusqlite::Result<_>>()?;
     let next = (rows.len() == limit).then(|| rows.last().map(|(t, d)| (*d, t.id))).flatten();
     let threads = rows.into_iter().map(|(t, _)| with_folders(conn, t)).collect::<Result<_>>()?;
@@ -184,7 +188,7 @@ pub fn snapshot_page(
          WHERE ld < ?1 OR (ld = ?1 AND t.id < ?2) ORDER BY ld DESC, t.id DESC LIMIT ?3"
     ))?;
     let rows: Vec<(Thread, i64)> = q
-        .query_map(params![d, id, size as i64], |r| Ok((thread_row(r)?, r.get::<_, i64>(10)?)))?
+        .query_map(params![d, id, size as i64], |r| Ok((thread_row(r)?, r.get::<_, i64>(AFTER_THREAD)?)))?
         .collect::<rusqlite::Result<_>>()?;
     let next = (rows.len() == size).then(|| rows.last().map(|(t, d)| (*d, t.id))).flatten();
     let mut threads = vec![];

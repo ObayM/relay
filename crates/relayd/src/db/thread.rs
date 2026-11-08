@@ -193,8 +193,8 @@ pub fn recompute(conn: &Connection, threads: impl IntoIterator<Item = i64>) -> R
         ])?;
         conn.prepare_cached(
             "INSERT INTO thread_folders(thread_id, folder_id, sort_date, count, unread)
-             SELECT thread_id, folder_id, MAX(date), COUNT(*), SUM(flags & 1 = 0)
-             FROM messages WHERE thread_id = ? GROUP BY folder_id",
+             SELECT thread_id, folder_id, MAX(MAX(date), COALESCE((SELECT bumped_at FROM threads WHERE id = ?1), 0)), COUNT(*), SUM(flags & 1 = 0)
+             FROM messages WHERE thread_id = ?1 GROUP BY folder_id",
         )?
         .execute([t])?;
         touched(conn, t)?;
