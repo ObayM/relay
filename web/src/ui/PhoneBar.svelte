@@ -103,5 +103,10 @@
     background: var(--primary);
     color: var(--on-primary);
     box-shadow: var(--shadow);
+    transition: translate 0.2s var(--ease);
+  }
+  /* The phone toast sits right where the FAB is. */
+  :global(body:has(.toast)) .fab {
+    translate: 0 -60px;
   }
 </style>
