@@ -247,7 +247,7 @@ async fn idle(cfg: Arc<Config>, db: Db, jobs: mpsc::UnboundedSender<Job>, status
     }
 }
 
-/// PLAN 7.4 connection A: IDLE on INBOX, turn pushes into sync jobs, NOOP every 10 minutes.
+/// PLAN 7.4 connection A: IDLE on INBOX, turn pushes into sync jobs, NOOP every 4 minutes.
 async fn run_idle(
     cfg: &Config,
     db: &Db,
@@ -275,7 +275,8 @@ async fn run_idle(
         let mut handle = s.idle();
         handle.init().await?;
         let res = {
-            let (wait, _stop) = handle.wait_with_timeout(Duration::from_secs(10 * 60));
+            // Purelymail sits behind a load balancer that silently drops connections quiet for ~350s.
+            let (wait, _stop) = handle.wait_with_timeout(Duration::from_secs(4 * 60));
             wait.await?
         };
         s = handle.done().await?;
