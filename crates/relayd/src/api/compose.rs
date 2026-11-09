@@ -419,7 +419,8 @@ async fn send_draft(State(st): St, Extension(caller): Extension<Caller>, Json(re
     need(&caller, "send")?;
     validate(&st, &req.draft)?;
     let now = now_ms();
-    let send_at = req.send_at.map_or(now + st.cfg.send.undo_seconds as i64 * 1000, |t| t.max(now));
+    let req_send_at = req.send_at;
+    let undo_default = st.cfg.send.undo_seconds;
     let followup = req.followup_days;
     if followup.is_some_and(|d| !(1..=90).contains(&d)) {
         return Err(AppError::bad("follow-up must be 1-90 days"));
@@ -437,6 +438,10 @@ async fn send_draft(State(st): St, Extension(caller): Extension<Caller>, Json(re
         if busy {
             return Ok(Err(conflict("this draft is already queued or sent")));
         }
+        let send_at = match req_send_at {
+            Some(t) => t.max(now),
+            None => now + super::identities::undo_seconds(c, undo_default)? as i64 * 1000,
+        };
         let tx = c.unchecked_transaction()?;
         save_draft(&tx, &mut d, true, None)?;
         tx.execute(

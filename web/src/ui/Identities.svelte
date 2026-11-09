@@ -1,12 +1,9 @@
 <script lang="ts">
   import Plus from '@lucide/svelte/icons/plus'
-  import X from '@lucide/svelte/icons/x'
   import { onMount } from 'svelte'
   import { avatarHue, initials } from '../lib/avatar'
-  import { compose, ensureIdentities, reason, request, setIdentities, type Settings } from '../lib/compose.svelte'
+  import { compose, ensureIdentities, reason, request, setIdentities, updateSettings } from '../lib/compose.svelte'
   import type { Identity } from '../lib/proto'
-
-  let { onClose }: { onClose: () => void } = $props()
 
   type Form = { id: number | null; addr: string; name: string; signature: string; is_default: boolean }
 
@@ -18,10 +15,7 @@
 
   const list = $derived(compose.identities)
 
-  let box: HTMLDivElement
-
   onMount(() => {
-    box.focus()
     void ensureIdentities().catch(() => {})
   })
 
@@ -66,30 +60,19 @@
   }
 
   async function toggleCatchAll(on: boolean) {
-    const prev = compose.settings
-    compose.settings = { reply_from_received: on }
-    const res = await request('PUT', '/api/v1/settings', compose.settings).catch(() => null)
-    if (res?.ok) setIdentities(compose.identities, (await res.json()) as Settings)
-    else compose.settings = prev
+    err = (await updateSettings({ reply_from_received: on })) ?? ''
   }
 
   function key(e: KeyboardEvent) {
-    e.stopPropagation()
-    if (e.key !== 'Escape') return
+    if (e.key !== 'Escape' || !form) return
     e.preventDefault()
-    if (form) form = null
-    else onClose()
+    e.stopPropagation()
+    form = null
   }
 </script>
 
-<!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
-<div class="dialog-scrim center" onclick={(e) => e.target === e.currentTarget && onClose()} onkeydown={key}>
-  <div class="dialog" style="--w: 560px" role="dialog" aria-modal="true" aria-label="Identities and signatures" tabindex="-1" bind:this={box}>
-    <header>
-      <h3 class="dialog-title">Identities and signatures</h3>
-      <button class="x" aria-label="Close" onclick={onClose}><X size={16} strokeWidth={1.75} /></button>
-    </header>
-    <div class="scroll">
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div class="panel" onkeydown={key}>
       {#if form}
         <form onsubmit={save}>
           <div class="row2">
@@ -132,45 +115,18 @@
           {/each}
         </ul>
         <button class="btn ghost add" onclick={() => edit(null)}><Plus size={16} strokeWidth={1.75} />Add an address</button>
-        <label class="check rule">
-          <input type="checkbox" checked={compose.settings.reply_from_received} onchange={(e) => void toggleCatchAll(e.currentTarget.checked)} />
-          <span>
-            Reply from the address a message was sent to
-            <small>Mail sent to any address on your domains gets its reply from that address, with the default signature.</small>
-          </span>
-        </label>
+        <div class="set-row rule">
+          <div class="set-text">
+            <span class="set-title">Reply from the address a message was sent to</span>
+            <span class="set-desc">Mail sent to any address on your domains gets its reply from that address, with the default signature.</span>
+          </div>
+          <button class="switch" role="switch" aria-checked={compose.settings.reply_from_received} aria-label="Reply from the address a message was sent to" onclick={() => void toggleCatchAll(!compose.settings.reply_from_received)}></button>
+        </div>
+        {#if err}<p class="err" role="alert">{err}</p>{/if}
       {/if}
-    </div>
-  </div>
 </div>
 
 <style>
-  header {
-    flex: none;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 16px 12px 8px 20px;
-  }
-  header .dialog-title {
-    margin: 0;
-  }
-  .x {
-    display: grid;
-    place-items: center;
-    width: 32px;
-    height: 32px;
-    border-radius: var(--radius);
-    color: var(--text-2);
-  }
-  .x:hover {
-    background: var(--hover);
-    color: var(--text);
-  }
-  .scroll {
-    overflow-y: auto;
-    padding: 4px 20px 20px;
-  }
   ul {
     list-style: none;
     margin: 0 -8px;
@@ -221,15 +177,8 @@
     accent-color: var(--accent);
   }
   .rule {
-    margin-top: 16px;
-    padding-top: 16px;
-    border-top: 1px solid var(--border);
-  }
-  small {
-    display: block;
-    margin-top: 2px;
-    font-size: 13px;
-    color: var(--text-2);
+    margin-top: 12px;
+    border-top: 1px solid var(--divider);
   }
   form {
     display: flex;

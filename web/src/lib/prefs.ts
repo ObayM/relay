@@ -25,3 +25,17 @@ export function splitFraction(): number {
   const v = Number(getPref('split'))
   return v >= 0.2 && v <= 0.8 ? v : 0.4
 }
+
+export type MarkRead = 'open' | 'delay' | 'manual'
+export type AfterMove = 'next' | 'list'
+
+export const READ_DELAY_MS = 3000
+
+export function markReadMode(): MarkRead {
+  const v = getPref('mark-read')
+  return v === 'delay' || v === 'manual' ? v : 'open'
+}
+
+export function afterMove(): AfterMove {
+  return getPref('after-move') === 'list' ? 'list' : 'next'
+}

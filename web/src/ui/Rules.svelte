@@ -10,13 +10,16 @@
   let {
     folders,
     seed = null,
-    onClose,
+    bare = false,
+    onClose = () => {},
     onSaved,
   }: {
     folders: F[]
     /** Opened from a message: start a rule for this sender. */
     seed?: string | null
-    onClose: () => void
+    /** Inside Settings: no dialog around it. */
+    bare?: boolean
+    onClose?: () => void
     onSaved?: (r: Rule, alsoMove: boolean) => void
   } = $props()
 
@@ -36,6 +39,11 @@
     ['star', 'Star'],
     ['folder', 'Move to folder'],
   ]
+  const SWITCHES: [keyof Sorting, string, string][] = [
+    ['screener', 'Screener', 'First-time senders wait in the Screener until you let them in or screen them out.'],
+    ['feed', 'Feed', 'Newsletters and other bulk mail go to Feed.'],
+    ['paper_trail', 'Paper Trail', 'Receipts, orders and shipping updates go to Paper Trail.'],
+  ]
   const label = (list: [string, string][], k: string) => list.find(([id]) => id === k)?.[1] ?? k
 
   const domainOf = (a: string) => a.slice(a.lastIndexOf('@') + 1)
@@ -47,12 +55,12 @@
   // svelte-ignore state_referenced_locally
   let form = $state({ field: 'from', pattern: seed ?? '', action: 'feed', target: '' })
   let alsoMove = $state(true)
-  let box: HTMLDivElement
+  let box = $state<HTMLDivElement>()
 
   const userFolders = $derived(folders.filter((f) => !f.role).sort((a, b) => a.path.localeCompare(b.path)))
 
   onMount(() => {
-    box.focus()
+    box?.focus()
     void load()
   })
 
@@ -160,52 +168,55 @@
   </form>
 {/snippet}
 
-<!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
-<div class="dialog-scrim center" onclick={(e) => e.target === e.currentTarget && onClose()} onkeydown={key}>
-  <div class="dialog" style="--w: 560px" role="dialog" aria-modal="true" aria-label={seed ? 'Sort this sender' : 'Sorting and rules'} tabindex="-1" bind:this={box}>
-    <header>
-      <h3 class="dialog-title">{seed ? 'Sort this sender' : 'Sorting and rules'}</h3>
-      <button class="x" aria-label="Close" onclick={onClose}><X size={16} strokeWidth={1.75} /></button>
-    </header>
-    <div class="scroll">
-      {#if seed}{@render ruleForm()}{/if}
-      {#if !seed && sorting}
-        <h4>Automatic sorting</h4>
-        <label class="check">
-          <input type="checkbox" checked={sorting.screener} onchange={(e) => void toggle('screener', e.currentTarget.checked)} />
-          <span>Screener<small>First-time senders wait in the Screener until you let them in or screen them out.</small></span>
-        </label>
-        <label class="check">
-          <input type="checkbox" checked={sorting.feed} onchange={(e) => void toggle('feed', e.currentTarget.checked)} />
-          <span>Feed<small>Newsletters and other bulk mail go to Feed.</small></span>
-        </label>
-        <label class="check">
-          <input type="checkbox" checked={sorting.paper_trail} onchange={(e) => void toggle('paper_trail', e.currentTarget.checked)} />
-          <span>Paper Trail<small>Receipts, orders and shipping updates go to Paper Trail.</small></span>
-        </label>
-        <p class="note">Only new mail is sorted. Replies in conversations you’re part of always stay in the Inbox.</p>
+{#snippet body()}
+  {#if seed}{@render ruleForm()}{/if}
+  {#if !seed && sorting}
+    <h4 class="set-h first">Automatic sorting</h4>
+    {#each SWITCHES as [k, title, desc] (k)}
+      <div class="set-row">
+        <div class="set-text">
+          <span class="set-title">{title}</span>
+          <span class="set-desc">{desc}</span>
+        </div>
+        <button class="switch" role="switch" aria-checked={sorting[k]} aria-label={title} onclick={() => sorting && void toggle(k, !sorting[k])}></button>
+      </div>
+    {/each}
+    <p class="note">Only new mail is sorted. Replies in conversations you’re part of always stay in the Inbox.</p>
 
-        <h4>Rules</h4>
-        {#if rules.length}
-          <ul>
-            {#each rules as r (r.id)}
-              <li>
-                <span class="what"><span class="dim">{label(FIELDS, r.field)}</span> {r.pattern}</span>
-                <span class="to">{r.action === 'folder' ? r.target : label(ACTIONS, r.action)}</span>
-                <button class="x" aria-label="Delete rule" title="Delete" onclick={() => void remove(r.id)}><X size={14} strokeWidth={1.75} /></button>
-              </li>
-            {/each}
-          </ul>
-          <p class="note">Rules run before automatic sorting, and the first match wins.</p>
-        {:else}
-          <p class="note">No rules yet. Use “Sort this sender” in a message’s ⋯ menu, or add one below.</p>
-        {/if}
-        <h4>Add a rule</h4>
-        {@render ruleForm()}
-      {/if}
+    <h4 class="set-h">Rules</h4>
+    {#if rules.length}
+      <ul>
+        {#each rules as r (r.id)}
+          <li>
+            <span class="what"><span class="dim">{label(FIELDS, r.field)}</span> {r.pattern}</span>
+            <span class="to">{r.action === 'folder' ? r.target : label(ACTIONS, r.action)}</span>
+            <button class="x" aria-label="Delete rule" title="Delete" onclick={() => void remove(r.id)}><X size={14} strokeWidth={1.75} /></button>
+          </li>
+        {/each}
+      </ul>
+      <p class="note">Rules run before automatic sorting, and the first match wins.</p>
+    {:else}
+      <p class="note">No rules yet. Use “Sort this sender” in a message’s ⋯ menu, or add one below.</p>
+    {/if}
+    <h4 class="set-h">Add a rule</h4>
+    {@render ruleForm()}
+  {/if}
+{/snippet}
+
+{#if bare}
+  <div class="panel">{@render body()}</div>
+{:else}
+  <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
+  <div class="dialog-scrim center" onclick={(e) => e.target === e.currentTarget && onClose()} onkeydown={key}>
+    <div class="dialog" style="--w: 560px" role="dialog" aria-modal="true" aria-label="Sort this sender" tabindex="-1" bind:this={box}>
+      <header>
+        <h3 class="dialog-title">Sort this sender</h3>
+        <button class="x" aria-label="Close" onclick={onClose}><X size={16} strokeWidth={1.75} /></button>
+      </header>
+      <div class="scroll">{@render body()}</div>
     </div>
   </div>
-</div>
+{/if}
 
 <style>
   header {
@@ -269,18 +280,6 @@
   .check input {
     margin: 3px 0 0;
     accent-color: var(--accent);
-  }
-  small {
-    display: block;
-    margin-top: 2px;
-    font-size: 13px;
-    color: var(--text-2);
-  }
-  h4 {
-    margin: 22px 0 10px;
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--text-2);
   }
   ul {
     list-style: none;

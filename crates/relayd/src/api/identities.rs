@@ -217,15 +217,31 @@ fn ensure_default(c: &Connection) -> anyhow::Result<()> {
     Ok(())
 }
 
-#[derive(Serialize, Deserialize, ToSchema)]
+#[derive(Serialize, ToSchema)]
 struct Settings {
     /// Reply from the address the original was sent to, even if it isn't an identity (catch-all domains).
     reply_from_received: bool,
+    /// How long a send waits before it goes out, so it can be undone. 0 to 30 seconds.
+    undo_seconds: u32,
 }
 
-fn read_settings(c: &Connection) -> anyhow::Result<Settings> {
+#[derive(Deserialize, ToSchema)]
+struct SettingsPatch {
+    reply_from_received: Option<bool>,
+    undo_seconds: Option<u32>,
+}
+
+pub const MAX_UNDO_SECONDS: u32 = 30;
+
+/// The undo window for sends: the saved setting, else the config default.
+pub fn undo_seconds(c: &Connection, default: u64) -> anyhow::Result<u32> {
+    let v: Option<String> = c.query_row("SELECT value FROM settings WHERE key = 'undo_seconds'", [], |r| r.get(0)).optional()?;
+    Ok(v.and_then(|v| v.parse().ok()).unwrap_or(default as u32).min(MAX_UNDO_SECONDS))
+}
+
+fn read_settings(c: &Connection, undo_default: u64) -> anyhow::Result<Settings> {
     let v: Option<String> = c.query_row("SELECT value FROM settings WHERE key = 'reply_from_received'", [], |r| r.get(0)).optional()?;
-    Ok(Settings { reply_from_received: v.as_deref() != Some("0") })
+    Ok(Settings { reply_from_received: v.as_deref() != Some("0"), undo_seconds: undo_seconds(c, undo_default)? })
 }
 
 /// Get compose settings.
@@ -234,26 +250,49 @@ fn read_settings(c: &Connection) -> anyhow::Result<Settings> {
     responses((status = 200, description = "Current settings", body = Settings), Unauthorized)
 )]
 async fn get_settings(State(st): St) -> ApiResult<Json<Settings>> {
-    Ok(Json(state(&st, read_settings).await?))
+    let undo = st.cfg.send.undo_seconds;
+    Ok(Json(state(&st, move |c| read_settings(c, undo)).await?))
 }
 
-/// Change compose settings.
+/// Change compose settings. Fields left out keep their value.
 ///
 /// Needs the `write` scope.
 #[utoipa::path(
     put, path = "/settings", tag = "identities", security(("token" = [])),
-    request_body = Settings,
-    responses((status = 200, description = "The saved settings", body = Settings), Forbidden, Unauthorized)
+    request_body = SettingsPatch,
+    responses((status = 200, description = "The saved settings", body = Settings), BadRequest, Forbidden, Unauthorized)
 )]
-async fn put_settings(State(st): St, Extension(caller): Extension<Caller>, Json(s): Json<Settings>) -> ApiResult<Json<Settings>> {
+async fn put_settings(State(st): St, Extension(caller): Extension<Caller>, Json(s): Json<SettingsPatch>) -> ApiResult<Json<Settings>> {
     need_write(&caller)?;
+    if s.undo_seconds.is_some_and(|n| n > MAX_UNDO_SECONDS) {
+        return Err(AppError::bad("undo_seconds must be 0-30"));
+    }
+    let undo = st.cfg.send.undo_seconds;
     let v = state(&st, move |c| {
-        c.execute(
-            "INSERT OR REPLACE INTO settings(key, value) VALUES ('reply_from_received', ?)",
-            [if s.reply_from_received { "1" } else { "0" }],
-        )?;
-        read_settings(c)
+        if let Some(on) = s.reply_from_received {
+            c.execute("INSERT OR REPLACE INTO settings(key, value) VALUES ('reply_from_received', ?)", [if on { "1" } else { "0" }])?;
+        }
+        if let Some(n) = s.undo_seconds {
+            c.execute("INSERT OR REPLACE INTO settings(key, value) VALUES ('undo_seconds', ?)", [n.to_string()])?;
+        }
+        read_settings(c, undo)
     })
     .await?;
     Ok(Json(v))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn undo_window_defaults_and_clamps() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch("CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT)").unwrap();
+        assert_eq!(undo_seconds(&c, 3).unwrap(), 3);
+        c.execute("INSERT INTO settings VALUES ('undo_seconds', '10')", []).unwrap();
+        assert_eq!(undo_seconds(&c, 3).unwrap(), 10);
+        c.execute("UPDATE settings SET value = '99'", []).unwrap();
+        assert_eq!(undo_seconds(&c, 3).unwrap(), MAX_UNDO_SECONDS);
+    }
 }

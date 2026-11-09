@@ -24,6 +24,7 @@
   import ShieldAlert from '@lucide/svelte/icons/shield-alert'
   import SquarePen from '@lucide/svelte/icons/square-pen'
   import Star from '@lucide/svelte/icons/star'
+  import Settings from '@lucide/svelte/icons/settings'
   import SunMoon from '@lucide/svelte/icons/sun-moon'
   import Trash from '@lucide/svelte/icons/trash'
   import Undo2 from '@lucide/svelte/icons/undo-2'
@@ -31,6 +32,7 @@
   import { folderIcon } from './folderIcon'
   import { buildBlocks, parseRecents, pushRecentId, type Ctx, type Item } from '../lib/palette'
   import { getPref, setPref, type ReaderMode } from '../lib/prefs'
+  import type { SettingsSection } from './Settings.svelte'
   import { SHORTCUTS, hint, type ShortcutId } from '../lib/shortcuts'
   import { fullName } from '../lib/senders'
   import { store } from '../lib/store'
@@ -57,10 +59,7 @@
     onOpen,
     onSidebar,
     onMode,
-    onIdentities,
-    onTokens,
-    onHooks,
-    onRules,
+    onSettings,
     onClose,
   }: {
     ctx: Ctx
@@ -69,10 +68,7 @@
     onOpen: (threadId: number) => void
     onSidebar: () => void
     onMode: (m: ReaderMode) => void
-    onIdentities: () => void
-    onTokens: () => void
-    onHooks: () => void
-    onRules: () => void
+    onSettings: (at: SettingsSection | null) => void
     onClose: () => void
   } = $props()
 
@@ -111,6 +107,9 @@
       out.push({ id: 'set:push:test', title: 'Send a test notification', section: 'Settings', keywords: 'push alerts' })
       out.push({ id: 'set:push:off', title: 'Turn off notifications on this device', section: 'Settings', keywords: 'push alerts' })
     }
+    out.push({ id: 'set:open', title: 'Open settings', section: 'Settings', keywords: 'preferences options account' })
+    out.push({ id: 'set:open:reading', title: 'Reading settings', section: 'Settings', keywords: 'mark read images auto advance next' })
+    out.push({ id: 'set:open:writing', title: 'Undo send window', section: 'Settings', keywords: 'compose delay' })
     out.push({ id: 'set:identities', title: 'Identities and signatures', section: 'Settings', keywords: 'from address alias signature catch-all' })
     out.push({ id: 'set:rules', title: 'Sorting and rules', section: 'Settings', keywords: 'screener feed paper trail filter rule newsletter receipt' })
     out.push({ id: 'set:tokens', title: 'API tokens', section: 'Settings', keywords: 'developer cli agent api key' })
@@ -151,6 +150,7 @@
     tokens: KeyRound,
     hooks: Webhook,
     sidebar: PanelLeft,
+    open: Settings,
   }
   const MODE_ICONS: Record<string, typeof Search> = { side: PanelRight, center: AppWindow, full: Maximize2 }
 
@@ -218,10 +218,11 @@
     else if (a === 'theme') {
       setTheme(b as Theme)
     } else if (a === 'push') void (b === 'on' ? enablePush() : b === 'off' ? disablePush() : testPush())
-    else if (a === 'identities') onIdentities()
-    else if (a === 'tokens') onTokens()
-    else if (a === 'hooks') onHooks()
-    else if (a === 'rules') onRules()
+    else if (a === 'open') onSettings((b as SettingsSection | undefined) ?? null)
+    else if (a === 'identities') onSettings('writing')
+    else if (a === 'tokens') onSettings('tokens')
+    else if (a === 'hooks') onSettings('hooks')
+    else if (a === 'rules') onSettings('sorting')
     else if (a === 'sidebar') onSidebar()
     else if (a === 'mode') onMode(b as ReaderMode)
   }

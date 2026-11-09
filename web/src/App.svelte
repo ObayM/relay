@@ -30,6 +30,7 @@
   import ScheduledList from './ui/ScheduledList.svelte'
   import SearchBar from './ui/SearchBar.svelte'
   import SearchList from './ui/SearchList.svelte'
+  import type { SettingsSection } from './ui/Settings.svelte'
   import SnoozePicker from './ui/SnoozePicker.svelte'
   import Sidebar from './ui/Sidebar.svelte'
   import ThreadList from './ui/ThreadList.svelte'
@@ -56,10 +57,8 @@
   let deleteIds = $state.raw<number[] | null>(null)
   let gotoOpen = $state(false)
   let sheetOpen = $state(false)
-  let identitiesOpen = $state(false)
-  let tokensOpen = $state(false)
-  let rulesFor = $state<string | null | undefined>(undefined)
-  let hooksOpen = $state(false)
+  let rulesFor = $state<string | undefined>(undefined)
+  let settingsAt = $state<SettingsSection | null | undefined>(undefined)
   let paletteCtx = $state<Ctx | null>(null)
   const matcher = createMatcher()
 
@@ -86,9 +85,7 @@
   backable(() => !!paletteCtx, () => (paletteCtx = null))
   backable(() => gotoOpen, () => (gotoOpen = false))
   backable(() => sheetOpen, () => (sheetOpen = false))
-  backable(() => identitiesOpen, () => (identitiesOpen = false))
-  backable(() => tokensOpen, () => (tokensOpen = false))
-  backable(() => hooksOpen, () => (hooksOpen = false))
+  backable(() => settingsAt !== undefined, () => (settingsAt = undefined))
   backable(() => rulesFor !== undefined, () => (rulesFor = undefined))
   backable(() => !!moveIds, () => (moveIds = null))
   backable(() => !!snoozeIds, () => (snoozeIds = null))
@@ -338,7 +335,7 @@
 
   function onKey(e: KeyboardEvent) {
     const t = e.target as HTMLElement
-    const overlay = moveIds || snoozeIds || deleteIds || gotoOpen || sheetOpen || identitiesOpen || tokensOpen || hooksOpen || rulesFor !== undefined
+    const overlay = moveIds || snoozeIds || deleteIds || gotoOpen || sheetOpen || settingsAt !== undefined || rulesFor !== undefined
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.key === 'k' || e.key === 'p')) {
       // In the composer body Ctrl+K inserts a link.
       if (overlay || e.defaultPrevented || t.closest('[contenteditable="true"]')) return
@@ -403,6 +400,10 @@
         scheduled={outboxCounts()}
         scheduledActive={scheduledView}
         onScheduled={goScheduled}
+        onSettings={() => {
+          drawer = false
+          settingsAt = null
+        }}
         {me}
       />
     </aside>
@@ -555,18 +556,9 @@
         onOpen={openThread}
         onSidebar={toggleSidebar}
         onMode={setMode}
-        onIdentities={() => (identitiesOpen = true)}
-        onTokens={() => (tokensOpen = true)}
-        onHooks={() => (hooksOpen = true)}
-        onRules={() => (rulesFor = null)}
+        onSettings={(at) => (settingsAt = at)}
         onClose={() => (paletteCtx = null)}
       />
-    {/await}
-  {/if}
-
-  {#if hooksOpen}
-    {#await import('./ui/Hooks.svelte') then { default: Hooks }}
-      <Hooks onClose={() => (hooksOpen = false)} />
     {/await}
   {/if}
 
@@ -576,15 +568,20 @@
     {/await}
   {/if}
 
-  {#if tokensOpen}
-    {#await import('./ui/Tokens.svelte') then { default: Tokens }}
-      <Tokens onClose={() => (tokensOpen = false)} />
-    {/await}
-  {/if}
-
-  {#if identitiesOpen}
-    {#await import('./ui/Identities.svelte') then { default: Identities }}
-      <Identities onClose={() => (identitiesOpen = false)} />
+  {#if settingsAt !== undefined}
+    {#await import('./ui/Settings.svelte') then { default: Settings }}
+      <Settings
+        section={settingsAt}
+        {narrow}
+        {folders}
+        {status}
+        {me}
+        {mode}
+        {sidebarOpen}
+        onMode={setMode}
+        onSidebar={toggleSidebar}
+        onClose={() => (settingsAt = undefined)}
+      />
     {/await}
   {/if}
 

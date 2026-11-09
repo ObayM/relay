@@ -23,7 +23,7 @@
   import { addRule } from '../lib/images'
   import { printDoc, printFrame } from '../lib/print'
   import { flags, type MessageHeader } from '../lib/proto'
-  import type { ReaderMode } from '../lib/prefs'
+  import { markReadMode, READ_DELAY_MS, type ReaderMode } from '../lib/prefs'
   import { shortName } from '../lib/senders'
   import { store } from '../lib/store'
   import { swipe, SWIPE_STEP, type FrameTouch } from '../lib/swipe'
@@ -109,7 +109,21 @@
     return () => scroller.removeEventListener('frametouch', frameTouch)
   })
 
+  let readTimer: ReturnType<typeof setTimeout> | undefined
+  $effect(() => () => clearTimeout(readTimer))
+
+  function markRead(id: number) {
+    const mode = markReadMode()
+    const go = () => void perform({ op: 'read', thread_ids: [id] }, '', true)
+    if (mode === 'open') go()
+    else if (mode === 'delay') readTimer = setTimeout(() => threadId === id && go(), READ_DELAY_MS)
+  }
+
   async function load(id: number, fresh: boolean) {
+    if (fresh) {
+      clearTimeout(readTimer)
+      void store.imageRules().then((r) => (rules = r))
+    }
     const v = await store.thread(id)
     if (id !== threadId) return
     if (fresh) {
@@ -120,7 +134,7 @@
     }
     view = v
     if (!v) return
-    if (fresh && (v.thread.badge || v.messages.some((m) => !(m.flags & flags.SEEN)))) void perform({ op: 'read', thread_ids: [id] }, '', true)
+    if (fresh && (v.thread.badge || v.messages.some((m) => !(m.flags & flags.SEEN)))) markRead(id)
     const last = v.messages[v.messages.length - 1]
     const next = new Set(expanded)
     for (const m of v.messages) {

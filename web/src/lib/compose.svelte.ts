@@ -6,8 +6,8 @@ import { buildCompose, pickIdentity, type ComposeKind } from './reply'
 import { redirectToLogin, store } from './store'
 import { showToast, toast } from './undo.svelte'
 
-// Matches relayd's send.undo_seconds default.
-const UNDO_MS = 3_000
+// Matches relayd's send.undo_seconds default, until the server's settings arrive.
+const UNDO_DEFAULT_S = 3
 const SCHEDULED_TOAST_MS = 10_000
 const LOCAL_MS = 500
 const SERVER_MS = 5000
@@ -38,12 +38,12 @@ interface Sent {
   settled: Promise<void>
 }
 
-export type Settings = { reply_from_received: boolean }
+export type Settings = { reply_from_received: boolean; undo_seconds: number }
 
 export const compose = $state<{ session: Session | null; identities: Identity[]; settings: Settings; saved: 'idle' | 'pending' | 'saved' | 'local' }>({
   session: null,
   identities: [],
-  settings: { reply_from_received: true },
+  settings: { reply_from_received: true, undo_seconds: UNDO_DEFAULT_S },
   saved: 'idle',
 })
 
@@ -117,6 +117,20 @@ export function setIdentities(list: Identity[], settings?: Settings) {
   identitiesAt = Date.now()
   saveIdentities()
 }
+
+export async function updateSettings(patch: Partial<Settings>): Promise<string | null> {
+  const prev = compose.settings
+  compose.settings = { ...prev, ...patch }
+  const res = await request('PUT', '/api/v1/settings', patch).catch(() => null)
+  if (res?.ok) {
+    setIdentities(compose.identities, (await res.json()) as Settings)
+    return null
+  }
+  compose.settings = prev
+  return res ? await reason(res) : 'You’re offline'
+}
+
+const undoMs = () => (compose.settings.undo_seconds ?? UNDO_DEFAULT_S) * 1000
 
 export function register(api: LiveApi): () => void {
   live = api
@@ -269,7 +283,7 @@ const undoAction = { label: 'Undo', run: () => void undoSend() }
 
 function sendToast(scheduled: number | null, until: number) {
   if (scheduled) showToast(`Scheduled for ${formatFullDate(scheduled)}`, { action: undoAction, ms: SCHEDULED_TOAST_MS })
-  else showToast('Sending…', { action: undoAction, until })
+  else showToast('Sending…', until > Date.now() ? { action: undoAction, until } : {})
 }
 
 async function post(req: SendRequest): Promise<{ item?: OutboxItem; error?: string; retry?: boolean }> {
@@ -288,7 +302,7 @@ function send(draft: Draft, sendAt: number | null, threadId: number | null, foll
   const req: SendRequest = { draft, send_at: sendAt, ...(followupDays && { followup_days: followupDays }) }
   const s: Sent = { draft, threadId, item: null, queued: false, settled: Promise.resolve() }
   last = s
-  sendToast(sendAt, sendAt ?? Date.now() + UNDO_MS)
+  sendToast(sendAt, sendAt ?? Date.now() + undoMs())
   s.settled = (async () => {
     const r = navigator.onLine ? await post(req) : { retry: true }
     if (r.item) {

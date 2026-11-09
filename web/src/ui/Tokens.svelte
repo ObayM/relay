@@ -3,12 +3,9 @@
   import Copy from '@lucide/svelte/icons/copy'
   import KeyRound from '@lucide/svelte/icons/key-round'
   import Plus from '@lucide/svelte/icons/plus'
-  import X from '@lucide/svelte/icons/x'
   import { onMount } from 'svelte'
   import { reason, request } from '../lib/compose.svelte'
   import { formatListDate } from '../lib/dates'
-
-  let { onClose }: { onClose: () => void } = $props()
 
   type Token = { id: string; name: string; scopes: string[]; created_at: number; last_used_at: number | null }
   const SCOPES = [
@@ -28,10 +25,7 @@
   let busy = $state(false)
   let nameInput = $state<HTMLInputElement>()
 
-  let box: HTMLDivElement
-
   onMount(() => {
-    box.focus()
     void load()
   })
 
@@ -81,25 +75,18 @@
   }
 
   function key(e: KeyboardEvent) {
-    e.stopPropagation()
-    if (e.key !== 'Escape') return
+    if (e.key !== 'Escape' || !(revoking || adding)) return
     e.preventDefault()
+    e.stopPropagation()
     if (revoking) revoking = null
-    else if (adding) adding = false
-    else onClose()
+    else adding = false
   }
 
   const when = (t: number) => formatListDate(t, Date.now())
 </script>
 
-<!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
-<div class="dialog-scrim center" onclick={(e) => e.target === e.currentTarget && onClose()} onkeydown={key}>
-  <div class="dialog" style="--w: 560px" role="dialog" aria-modal="true" aria-label="API tokens" tabindex="-1" bind:this={box}>
-    <header>
-      <h3 class="dialog-title">API tokens</h3>
-      <button class="x" aria-label="Close" onclick={onClose}><X size={16} strokeWidth={1.75} /></button>
-    </header>
-    <div class="scroll">
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div class="panel" onkeydown={key}>
       <p class="intro">For the <code>relay</code> CLI, scripts and agents. Send it as <code>Authorization: Bearer …</code>. The API is described at <a href="/api/docs" target="_blank" rel="noopener">/api/docs</a>.</p>
 
       {#if created}
@@ -158,37 +145,9 @@
         {#if err}<p class="err" role="alert">{err}</p>{/if}
         <button class="btn ghost add" onclick={startAdd}><Plus size={16} strokeWidth={1.75} />New token</button>
       {/if}
-    </div>
-  </div>
 </div>
 
 <style>
-  header {
-    flex: none;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 16px 12px 8px 20px;
-  }
-  header .dialog-title {
-    margin: 0;
-  }
-  .x {
-    display: grid;
-    place-items: center;
-    width: 32px;
-    height: 32px;
-    border-radius: var(--radius);
-    color: var(--text-2);
-  }
-  .x:hover {
-    background: var(--hover);
-    color: var(--text);
-  }
-  .scroll {
-    overflow-y: auto;
-    padding: 0 20px 20px;
-  }
   .intro {
     margin: 0 0 14px;
     font-size: 13px;

@@ -3,6 +3,8 @@ import { domainOf } from './senders'
 export interface AllowRules {
   addrs: string[]
   domains: string[]
+  /** Load remote images for everyone. */
+  all?: boolean
 }
 
 const PROXY_URL = /\/proxy\/img\/[\w-]+\/[\w-]+/g
@@ -17,6 +19,7 @@ export function blockRemoteImages(html: string): string {
 }
 
 export function imagesAllowed(rules: AllowRules, addr: string | null | undefined): boolean {
+  if (rules.all) return true
   if (!addr) return false
   const a = addr.toLowerCase()
   return rules.addrs.includes(a) || rules.domains.includes(domainOf(a))

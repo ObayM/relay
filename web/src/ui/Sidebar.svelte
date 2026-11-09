@@ -3,6 +3,7 @@
   import ChevronRight from '@lucide/svelte/icons/chevron-right'
   import CalendarClock from '@lucide/svelte/icons/calendar-clock'
   import Search from '@lucide/svelte/icons/search'
+  import Settings from '@lucide/svelte/icons/settings'
   import SquarePen from '@lucide/svelte/icons/square-pen'
   import type { FolderRow, SyncStatus } from '../lib/types'
   import { folderIcon, folderName, ROLE_ORDER } from './folderIcon'
@@ -17,6 +18,7 @@
     scheduled,
     scheduledActive,
     onScheduled,
+    onSettings,
     me,
   }: {
     folders: FolderRow[]
@@ -28,6 +30,7 @@
     scheduled: { count: number; failed: boolean }
     scheduledActive: boolean
     onScheduled: () => void
+    onSettings: () => void
     me: string
   } = $props()
 
@@ -65,6 +68,12 @@
         <Search size={18} strokeWidth={1.6} />
         <span class="name">Search</span>
         <kbd>/</kbd>
+      </button>
+    </li>
+    <li>
+      <button class="item" onclick={onSettings}>
+        <Settings size={18} strokeWidth={1.6} />
+        <span class="name">Settings</span>
       </button>
     </li>
   </ul>

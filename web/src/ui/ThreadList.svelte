@@ -4,6 +4,7 @@
   import { describe, MOVE_OPS } from '../lib/actions'
   import { bucketIndex, dateBuckets, type Bucket } from '../lib/dates'
   import { markRows } from '../lib/firstframe'
+  import { afterMove } from '../lib/prefs'
   import { store } from '../lib/store'
   import { perform, showToast } from '../lib/undo.svelte'
   import type { ThreadRow } from '../lib/types'
@@ -338,7 +339,7 @@
     cursor = from < 0 ? -1 : Math.min(from - before, total - 1)
     if (cursor >= 0) ensureVisible(cursor)
     if (!closing) return
-    if (cursor < 0) onClose()
+    if (cursor < 0 || afterMove() === 'list') onClose()
     else {
       const r = rowAt(cursor)
       if (r) onOpen(r.id)
