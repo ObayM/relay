@@ -401,8 +401,10 @@ pub fn delete_draft(ctx: &Ctx, id: &str) -> Result<()> {
 }
 
 fn expunge_draft(ctx: &Ctx, uid: i64) -> Result<()> {
-    if let (Some((_, path)), Ok(uid)) = (folder_by_role(&ctx.db, "drafts")?, u32::try_from(uid)) {
+    if let (Some((fid, path)), Ok(uid)) = (folder_by_role(&ctx.db, "drafts")?, u32::try_from(uid)) {
         let _ = ctx.engine.jobs.send(Job::Expunge { path, uid });
+        // Without this the local row stays in Drafts until the next poll, a minute or two after the send.
+        let _ = ctx.engine.jobs.send(Job::SyncFolder(fid));
     }
     Ok(())
 }

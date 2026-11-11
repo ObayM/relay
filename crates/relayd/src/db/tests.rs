@@ -70,6 +70,24 @@ fn reply_joins_thread_and_aggregates() {
 }
 
 #[test]
+fn draft_copy_stays_out_of_the_conversation() {
+    let (db, inbox, sent) = setup();
+    let c = db.mail();
+    let drafts = store::upsert_folder(&c, "Drafts", "Drafts", Some("drafts"), Some("/"), true).unwrap();
+    let t = insert(&c, msg(inbox, 1, "a@x", &[], "ali@x.com", "Plans", 1000, 0));
+    let d1 = insert(&c, msg(drafts, 1, "d1@x", &["a@x"], "me@obayy.dev", "Re: Plans", 2000, store::SEEN | store::DRAFT));
+    let d2 = insert(&c, msg(drafts, 2, "d2@x", &["a@x"], "me@obayy.dev", "Re: Plans", 2500, store::SEEN | store::DRAFT));
+    assert!(t != d1 && t != d2 && d1 != d2);
+    assert_eq!(count(&c, &format!("SELECT message_count FROM threads WHERE id = {t}")), 1);
+    // A brand new message has no references, where the subject fallback would otherwise pull the draft in.
+    let fresh = insert(&c, msg(drafts, 3, "d3@x", &[], "ali@x.com", "Plans", 2600, store::SEEN | store::DRAFT));
+    assert_ne!(fresh, t);
+    let reply = insert(&c, msg(sent, 1, "b@x", &["a@x"], "me@obayy.dev", "Re: Plans", 3000, store::SEEN));
+    assert_eq!(reply, t);
+    assert_eq!(count(&c, &format!("SELECT COUNT(*) FROM messages WHERE thread_id = {t}")), 2);
+}
+
+#[test]
 fn parent_arriving_after_reply_lands_in_same_thread() {
     let (db, inbox, _) = setup();
     let c = db.mail();

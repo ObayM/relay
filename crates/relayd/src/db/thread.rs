@@ -17,10 +17,17 @@ pub struct ThreadInput<'a> {
     /// Other people's addresses (from/to/cc), lowercased, without the account's own domain.
     pub participants: &'a [String],
     pub date: i64,
+    /// A copy in Drafts stays out of the conversation it answers, or it reads as mail that was already sent.
+    pub alone: bool,
 }
 
 /// Puts a freshly inserted message into a thread (PLAN 7.11). Returns the thread id.
 pub fn assign(conn: &Connection, m: &ThreadInput) -> Result<i64> {
+    if m.alone {
+        let thread = create(conn, m)?;
+        conn.prepare_cached("UPDATE messages SET thread_id = ? WHERE id = ?")?.execute(params![thread, m.message_id])?;
+        return Ok(thread);
+    }
     let mut ids: Vec<&str> = vec![];
     for id in m.msgid.into_iter().chain(m.in_reply_to.iter().map(String::as_str)).chain(m.references.iter().map(String::as_str)) {
         if !id.is_empty() && !ids.contains(&id) {
@@ -49,14 +56,7 @@ pub fn assign(conn: &Connection, m: &ThreadInput) -> Result<i64> {
             };
             match fallback {
                 Some(t) => t,
-                None => {
-                    conn.prepare_cached(
-                        "INSERT INTO threads(subject, first_date, last_date, message_count, unread_count, starred, has_attachments)
-                         VALUES (?, ?, ?, 0, 0, 0, 0)",
-                    )?
-                    .execute(params![m.subject, m.date, m.date])?;
-                    conn.last_insert_rowid()
-                }
+                None => create(conn, m)?,
             }
         }
         1 => *found.first().unwrap(),
@@ -73,6 +73,15 @@ pub fn assign(conn: &Connection, m: &ThreadInput) -> Result<i64> {
     conn.prepare_cached("UPDATE messages SET thread_id = ? WHERE id = ?")?
         .execute(params![thread, m.message_id])?;
     Ok(thread)
+}
+
+fn create(conn: &Connection, m: &ThreadInput) -> Result<i64> {
+    conn.prepare_cached(
+        "INSERT INTO threads(subject, first_date, last_date, message_count, unread_count, starred, has_attachments)
+         VALUES (?, ?, ?, 0, 0, 0, 0)",
+    )?
+    .execute(params![m.subject, m.date, m.date])?;
+    Ok(conn.last_insert_rowid())
 }
 
 fn subject_match(conn: &Connection, m: &ThreadInput) -> Result<Option<i64>> {

@@ -224,6 +224,11 @@ pub fn insert_message(conn: &Connection, m: &NewMessage, own_domain: &str) -> Re
         .map(|a| a.addr.clone())
         .filter(|a| !a.ends_with(&own))
         .collect();
+    let alone: bool = conn
+        .prepare_cached("SELECT COALESCE(role = 'drafts', 0) FROM folders WHERE id = ?")?
+        .query_row([m.folder_id], |r| r.get(0))
+        .optional()?
+        .unwrap_or(false);
     let thread_id = thread::assign(
         conn,
         &thread::ThreadInput {
@@ -235,6 +240,7 @@ pub fn insert_message(conn: &Connection, m: &NewMessage, own_domain: &str) -> Re
             subject_norm: &subject_norm,
             participants: &participants,
             date,
+            alone,
         },
     )?;
 
