@@ -8,12 +8,17 @@
 
   let frame: HTMLIFrameElement
   let observer: ResizeObserver | undefined
+  let wired: Document | undefined
+  let poll = 0
 
   const srcdoc = $derived(buildSrcdoc(foldHtmlQuotes(html)))
 
-  function loaded() {
-    const doc = frame.contentDocument
-    if (!doc) return
+  // The load event waits for every image, so one stalled request would leave the whole mail at height 0.
+  // This runs as soon as the markup is parsed instead, and load is only the fallback for a hidden tab.
+  function wire() {
+    const doc = frame?.contentDocument
+    if (!doc || doc === wired || doc.URL !== 'about:srcdoc' || doc.readyState === 'loading') return false
+    wired = doc
     const fit = () => {
       frame.style.height = `${doc.body.offsetHeight}px`
       // A wide email gets a horizontal scrollbar, which would otherwise cover the last line.
@@ -65,7 +70,18 @@
     doc.addEventListener('touchmove', pass('move'), { passive: true })
     doc.addEventListener('touchend', pass('end'), { passive: true })
     doc.addEventListener('touchcancel', pass('end'), { passive: true })
+    return true
   }
+
+  $effect(() => {
+    srcdoc
+    const before = wired
+    const tick = () => {
+      poll = wire() || wired !== before ? 0 : requestAnimationFrame(tick)
+    }
+    poll = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(poll)
+  })
 
   $effect(() => () => observer?.disconnect())
 </script>
@@ -76,7 +92,7 @@
     title="Message content"
     sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
     {srcdoc}
-    onload={loaded}
+    onload={wire}
   ></iframe>
 </div>
 
