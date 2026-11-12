@@ -129,7 +129,13 @@ fn merge(conn: &Connection, threads: &BTreeSet<i64>) -> Result<i64> {
     }
     let keep = keep.1;
     for &t in threads.iter().filter(|&&t| t != keep) {
-        conn.execute("UPDATE messages SET thread_id = ? WHERE thread_id = ?", params![keep, t])?;
+        let moved: Vec<i64> = conn
+            .prepare_cached("UPDATE messages SET thread_id = ? WHERE thread_id = ? RETURNING id")?
+            .query_map(params![keep, t], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        for id in moved {
+            log_change(conn, "message", id, "upsert")?;
+        }
         conn.execute("UPDATE thread_refs SET thread_id = ? WHERE thread_id = ?", params![keep, t])?;
         conn.execute("DELETE FROM thread_folders WHERE thread_id = ?", [t])?;
         conn.execute("DELETE FROM threads WHERE id = ?", [t])?;

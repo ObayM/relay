@@ -72,8 +72,10 @@ async fn add_rule(State(st): St, Extension(caller): Extension<Caller>, Json(r): 
     need_write(&caller)?;
     let db = st.db.clone();
     let saved = tokio::task::spawn_blocking(move || -> anyhow::Result<Result<Rule, String>> {
+        // mail before state, like every other place that holds both, or the two can deadlock.
+        let mail = db.mail();
         let state = db.state();
-        let id = match sorting::save_rule(&state, &db.mail(), &r) {
+        let id = match sorting::save_rule(&state, &mail, &r) {
             Ok(id) => id,
             Err(e) => return Ok(Err(format!("{e:#}"))),
         };
@@ -131,7 +133,10 @@ async fn screen(State(st): St, Extension(caller): Extension<Caller>, Json(s): Js
     let db = st.db.clone();
     let out = tokio::task::spawn_blocking(move || -> anyhow::Result<Result<Screened, String>> {
         let rule = Rule { id: 0, field: "from".into(), pattern: addr.clone(), action: action.into(), target: None, created_at: 0 };
-        let id = match sorting::save_rule(&db.state(), &db.mail(), &rule) {
+        let mail = db.mail();
+        let saved = sorting::save_rule(&db.state(), &mail, &rule);
+        drop(mail);
+        let id = match saved {
             Ok(id) => id,
             Err(e) => return Ok(Err(format!("{e:#}"))),
         };

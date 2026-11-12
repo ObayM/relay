@@ -104,9 +104,16 @@ fn message_referencing_two_threads_merges_them() {
     let a = insert(&c, msg(inbox, 1, "a@x", &[], "ali@x.com", "One", 1000, 0));
     let b = insert(&c, msg(inbox, 2, "b@x", &[], "bo@x.com", "Two", 2000, 0));
     assert_ne!(a, b);
+    let before = crate::db::max_seq(&c).unwrap();
     let m = insert(&c, msg(inbox, 3, "c@x", &["a@x", "b@x"], "cy@x.com", "Re: both", 3000, 0));
     assert_eq!(m, a, "merged into the oldest thread");
     assert_eq!(count(&c, "SELECT COUNT(*) FROM threads"), 1);
+    let moved = count(&c, "SELECT id FROM messages WHERE msgid = 'b@x'");
+    assert_eq!(
+        count(&c, &format!("SELECT COUNT(*) FROM changes WHERE kind = 'message' AND entity_id = {moved} AND seq > {before}")),
+        1,
+        "clients are told the moved message has a new thread"
+    );
     assert_eq!(count(&c, &format!("SELECT COUNT(*) FROM changes WHERE kind = 'thread' AND entity_id = {b} AND op = 'delete'")), 1);
 }
 

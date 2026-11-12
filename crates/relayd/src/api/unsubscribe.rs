@@ -15,7 +15,7 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 use super::{
     ApiResult, AppError, AppState, St,
     auth::Caller,
-    compose::{ctx, new_id, state},
+    compose::{ctx, new_id, state, valid_addr},
     docs::{BadRequest, Forbidden, NotFound, Unauthorized},
     identities::own_domains,
 };
@@ -70,7 +70,8 @@ pub fn parse(header: &str) -> Links {
         {
             let (addr, query) = rest.split_once('?').unwrap_or((rest, ""));
             let addr = pct_decode(addr).trim().to_string();
-            if !addr.contains('@') {
+            // This goes into SMTP and headers without compose's validation, and a %0D%0A decodes to a real line break.
+            if !valid_addr(&addr) {
                 continue;
             }
             let (mut subject, mut body) = (String::new(), String::new());
@@ -78,7 +79,7 @@ pub fn parse(header: &str) -> Links {
                 let (k, v) = kv.split_once('=').unwrap_or((kv, ""));
                 let v = pct_decode(&v.replace('+', " "));
                 match k.to_ascii_lowercase().as_str() {
-                    "subject" => subject = v,
+                    "subject" => subject = v.chars().map(|c| if c.is_control() { ' ' } else { c }).collect(),
                     "body" => body = v,
                     _ => {}
                 }
@@ -286,5 +287,7 @@ mod tests {
         assert_eq!(parse("<HTTPS://X.com/a>").https.as_deref(), Some("HTTPS://X.com/a"));
         assert_eq!(parse("mailto:a@b.com").mailto.map(|m| m.0), Some("a@b.com".into()));
         assert_eq!(parse("<mailto:not-an-address>").mailto, None);
+        assert_eq!(parse("<mailto:a@b.com%3E%0D%0ARCPT%20TO:%3Cc@d.com>").mailto, None);
+        assert_eq!(parse("<mailto:a@b.com?subject=x%0D%0ABcc:%20c@d.com>").mailto.map(|m| m.1), Some("x  Bcc: c@d.com".into()));
     }
 }

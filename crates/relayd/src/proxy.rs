@@ -229,9 +229,19 @@ pub fn vet_url(url: &str, allow_private: bool) -> Result<Url, ProxyError> {
 /// The same SSRF guard as the image proxy, for other outbound requests (one-click unsubscribe). Pair it with `vet_url`.
 pub fn guarded_client(allow_private: bool, timeout: Duration) -> anyhow::Result<Client> {
     let _ = rustls::crypto::ring::default_provider().install_default();
+    // A redirect to a literal IP skips the resolver, so each hop is vetted here too.
+    let hops = redirect::Policy::custom(move |attempt| {
+        if attempt.previous().len() > MAX_REDIRECTS {
+            attempt.error("too many redirects")
+        } else if vet_url(attempt.url().as_str(), allow_private).is_err() {
+            attempt.error(BlockedAddr)
+        } else {
+            attempt.follow()
+        }
+    });
     Ok(Client::builder()
         .user_agent("Mozilla/5.0 (compatible; Relay)")
-        .redirect(redirect::Policy::limited(3))
+        .redirect(hops)
         .no_proxy()
         .timeout(timeout)
         .connect_timeout(CONNECT_TIMEOUT)
@@ -240,7 +250,7 @@ pub fn guarded_client(allow_private: bool, timeout: Duration) -> anyhow::Result<
 }
 
 /// Resolves and refuses the whole host if any address is non-public, so reqwest only ever
-/// connects to vetted addresses (this covers every redirect hop and DNS rebinding).
+/// connects to vetted addresses (this covers named redirect hops and DNS rebinding).
 struct SafeResolver {
     allow_private: bool,
 }
@@ -654,6 +664,32 @@ mod tests {
         assert!(matches!(c.get(&format!("{base}/loop")).await, Err(ProxyError::Upstream(_))));
         assert!(matches!(c.get(&format!("{base}/ftp")).await, Err(ProxyError::Forbidden)));
         assert_eq!(std::fs::read_dir(&**d).unwrap().count(), 2);
+    }
+
+    #[tokio::test]
+    async fn guarded_client_vets_redirect_hops() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut s, _)) = l.accept().await else { return };
+                let mut buf = vec![0u8; 4096];
+                let n = s.read(&mut buf).await.unwrap_or(0);
+                let resp = if buf[..n].starts_with(b"POST /start") {
+                    redirect_to(&format!("http://{addr}/inner"))
+                } else {
+                    "HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".to_string()
+                };
+                let _ = s.write_all(resp.as_bytes()).await;
+                let _ = s.shutdown().await;
+            }
+        });
+        let url = format!("http://{addr}/start");
+        let open = guarded_client(true, Duration::from_secs(5)).unwrap().post(&url).send().await.unwrap();
+        assert_eq!(open.status(), 200);
+        let err = guarded_client(false, Duration::from_secs(5)).unwrap().post(&url).send().await.unwrap_err();
+        assert!(matches!(map_reqwest_err(err), ProxyError::Forbidden));
     }
 
     #[tokio::test]
