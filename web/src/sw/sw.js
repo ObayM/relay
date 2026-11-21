@@ -93,7 +93,7 @@ self.addEventListener('push', (e) => {
       if (typeof p.unread === 'number' && navigator.setAppBadge) await navigator.setAppBadge(p.unread).catch(() => {})
       const wins = await self.clients.matchAll({ type: 'window' })
       const focused = wins.find((c) => c.focused)
-      if (focused) return focused.postMessage({ type: 'push', payload: p })
+      if (focused && p.kind !== 'test') return focused.postMessage({ type: 'push', payload: p })
       const n = present(p)
       const tag = p.thread_id ? `t${p.thread_id}` : p.kind
       await self.registration.showNotification(n.title, {

@@ -568,7 +568,7 @@ async fn webhook(w: &Webhook, event: &str, body: &[u8]) -> (String, String) {
     ("failed".into(), last)
 }
 
-/// message.received: wakes on every mail.db commit, like push::mail_loop. Live mail only:
+/// message.received: wakes on every mail.db commit. Live mail only:
 /// rows newer than the watermark and dated within the hour, outside Sent and Drafts.
 pub async fn mail_loop(h: Arc<Hooks>) {
     let mut rx = h.db.subscribe();

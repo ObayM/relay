@@ -298,7 +298,7 @@ pub fn sort_new(db: &Db, after: i64, now: i64) -> Result<(i64, usize)> {
     Ok((top, n))
 }
 
-pub async fn sort_loop(db: Db, jobs: tokio::sync::mpsc::UnboundedSender<Job>) {
+pub async fn sort_loop(db: Db, jobs: tokio::sync::mpsc::UnboundedSender<Job>, sorted: std::sync::Arc<tokio::sync::Notify>) {
     let mut rx = db.subscribe();
     let d = db.clone();
     let mut after = tokio::task::spawn_blocking(move || d.mail().query_row("SELECT COALESCE(MAX(id), 0) FROM messages", [], |r| r.get::<_, i64>(0)))
@@ -320,6 +320,7 @@ pub async fn sort_loop(db: Db, jobs: tokio::sync::mpsc::UnboundedSender<Job>) {
             Ok(Err(e)) => tracing::warn!(error = format!("{e:#}"), "sorting failed"),
             Err(e) => tracing::warn!(error = format!("{e:#}"), "sorting failed"),
         }
+        sorted.notify_one();
     }
 }
 

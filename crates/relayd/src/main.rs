@@ -49,8 +49,9 @@ async fn main() -> anyhow::Result<()> {
     send::seed_identity(&db, &cfg)?;
     push::init(db.clone(), &cfg.account.user)?;
     tokio::spawn(contacts::rebuild_loop(db.clone()));
-    tokio::spawn(push::mail_loop(db.clone(), cfg.push.vip_auto));
-    tokio::spawn(sorting::sort_loop(db.clone(), engine.jobs.clone()));
+    let sorted = Arc::new(tokio::sync::Notify::new());
+    tokio::spawn(push::mail_loop(db.clone(), sorted.clone()));
+    tokio::spawn(sorting::sort_loop(db.clone(), engine.jobs.clone(), sorted));
     tokio::spawn(hooks::mail_loop(hooks::init(db.clone(), &cfg, engine.jobs.clone())));
     send::start(send::Ctx { db: db.clone(), cfg: cfg.clone(), engine: engine.clone(), proxy_key: proxy_key.clone() });
     let images = proxy::ImageCache::new(cfg.storage.data_dir.join("images"), cfg.storage.image_cache_mb * 1024 * 1024)?;

@@ -1,6 +1,9 @@
 //! Web push (PLAN 7.23): VAPID (RFC 8292) and the aes128gcm payload encryption of RFC 8291, sent with reqwest.
 
-use std::{sync::OnceLock, time::Duration};
+use std::{
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
 
 use anyhow::{Context, Result, anyhow, bail};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
@@ -11,6 +14,7 @@ use ring::{
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
+use tokio::sync::Notify;
 
 use crate::db::{Db, now_ms};
 
@@ -188,21 +192,22 @@ pub async fn test() -> Result<usize> {
     p.send_all(&json!({ "kind": "test", "title": "Relay", "body": "Notifications work on this device." }), "normal").await
 }
 
+fn listed(state: &Connection, mode: &str, addr: &str) -> Result<bool> {
+    let domain = addr.rsplit_once('@').map(|(_, d)| format!("@{d}")).unwrap_or_default();
+    Ok(state.query_row(
+        "SELECT EXISTS(SELECT 1 FROM vip WHERE mode = ? AND lower(addr_or_domain) IN (?, ?))",
+        params![mode, addr, domain],
+        |r| r.get(0),
+    )?)
+}
+
 /// PLAN 7.23, in order: muted never, VIP always, otherwise (with auto-VIP) anyone you've written to, unless it's bulk.
 pub fn important(state: &Connection, mail: &Connection, from: &str, bulk: bool, auto: bool) -> Result<bool> {
     let addr = from.to_ascii_lowercase();
-    let domain = addr.rsplit_once('@').map(|(_, d)| format!("@{d}")).unwrap_or_default();
-    let mode = |m: &str| -> Result<bool> {
-        Ok(state.query_row(
-            "SELECT EXISTS(SELECT 1 FROM vip WHERE mode = ? AND lower(addr_or_domain) IN (?, ?))",
-            params![m, addr, domain],
-            |r| r.get(0),
-        )?)
-    };
-    if mode("mute")? {
+    if listed(state, "mute", &addr)? {
         return Ok(false);
     }
-    if mode("vip")? {
+    if listed(state, "vip", &addr)? {
         return Ok(true);
     }
     if !auto || bulk || addr.is_empty() {
@@ -217,27 +222,27 @@ pub fn important(state: &Connection, mail: &Connection, from: &str, bulk: bool, 
     )?)
 }
 
-/// New unread INBOX mail since `after` that should buzz, plus the new high-water mark.
-pub fn fresh_mail(db: &Db, after: i64, now: i64, auto: bool) -> Result<(Vec<Value>, i64)> {
+/// New unread INBOX mail since `after` from anyone who isn't muted, plus the new high-water mark.
+pub fn fresh_mail(db: &Db, after: i64, now: i64) -> Result<(Vec<Value>, i64)> {
     let mail = db.mail();
     let top: i64 = mail.query_row("SELECT COALESCE(MAX(id), 0) FROM messages", [], |r| r.get(0))?;
     if top <= after {
         return Ok((vec![], top.max(after)));
     }
-    let rows: Vec<(i64, Option<String>, Option<String>, Option<String>, Option<String>, bool, i64)> = mail
+    let rows: Vec<(i64, Option<String>, Option<String>, Option<String>, Option<String>, i64)> = mail
         .prepare(
-            "SELECT m.thread_id, m.from_addr, m.from_name, m.subject, m.snippet, COALESCE(m.is_bulk, 0), m.folder_id
+            "SELECT m.thread_id, m.from_addr, m.from_name, m.subject, m.snippet, m.folder_id
              FROM messages m JOIN folders f ON f.id = m.folder_id
              WHERE m.id > ? AND m.id <= ? AND f.role = 'inbox' AND m.flags & 1 = 0 AND COALESCE(m.internal_date, m.date, 0) > ?
              ORDER BY m.id",
         )?
-        .query_map(params![after, top, now - FRESH_MS], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)))?
+        .query_map(params![after, top, now - FRESH_MS], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?
         .collect::<rusqlite::Result<_>>()?;
     let unread: i64 = mail.query_row("SELECT COALESCE(SUM(unread), 0) FROM folders WHERE role = 'inbox'", [], |r| r.get(0))?;
     let state = db.state();
     let mut out = vec![];
-    for (thread, from, name, subject, snippet, bulk, folder) in rows {
-        if !important(&state, &mail, from.as_deref().unwrap_or_default(), bulk, auto)? {
+    for (thread, from, name, subject, snippet, folder) in rows {
+        if listed(&state, "mute", &from.as_deref().unwrap_or_default().to_ascii_lowercase())? {
             continue;
         }
         let snippet: String = snippet.unwrap_or_default().chars().take(80).collect();
@@ -254,20 +259,18 @@ pub fn fresh_mail(db: &Db, after: i64, now: i64, auto: bool) -> Result<(Vec<Valu
     Ok((out, top))
 }
 
-/// Wakes on every mail.db commit and pushes what `fresh_mail` picks.
-pub async fn mail_loop(db: Db, auto: bool) {
-    let mut rx = db.subscribe();
+/// Pushes what `fresh_mail` picks. Runs after each sorting pass, so mail on its way to the Feed or Screener has left INBOX by then.
+pub async fn mail_loop(db: Db, sorted: Arc<Notify>) {
     let d = db.clone();
     let mut after = tokio::task::spawn_blocking(move || d.mail().query_row("SELECT COALESCE(MAX(id), 0) FROM messages", [], |r| r.get::<_, i64>(0)))
         .await
         .ok()
         .and_then(Result::ok)
         .unwrap_or(i64::MAX);
-    while rx.changed().await.is_ok() {
-        // Headers land in batches; let a burst settle into one pass.
-        tokio::time::sleep(Duration::from_millis(500)).await;
+    loop {
+        sorted.notified().await;
         let d = db.clone();
-        match tokio::task::spawn_blocking(move || fresh_mail(&d, after, now_ms(), auto)).await {
+        match tokio::task::spawn_blocking(move || fresh_mail(&d, after, now_ms())).await {
             Ok(Ok((found, top))) => {
                 after = top;
                 for p in found {
@@ -313,7 +316,7 @@ mod tests {
     }
 
     #[test]
-    fn picks_fresh_unread_mail_from_people_you_know() {
+    fn picks_fresh_unread_inbox_mail_unless_muted() {
         let db = Db::memory().unwrap();
         let now = now_ms();
         {
@@ -321,7 +324,7 @@ mod tests {
             m.execute_batch("INSERT INTO folders(id, path, name, role) VALUES (1, 'INBOX', 'INBOX', 'inbox'), (2, 'Sent', 'Sent', 'sent');").unwrap();
             m.execute("INSERT INTO messages(folder_id, uid, to_json) VALUES (2, 1, '[{\"addr\":\"friend@a.dev\"}]')", []).unwrap();
         }
-        let (none, top) = fresh_mail(&db, 0, now, true).unwrap();
+        let (none, top) = fresh_mail(&db, 0, now).unwrap();
         assert!(none.is_empty());
         let add = |uid: i64, from: &str, flags: i64, bulk: i64, age: i64| {
             db.mail()
@@ -340,11 +343,12 @@ mod tests {
         add(7, "noisy@a.dev", 0, 0, 1000);
         db.state().execute_batch("INSERT INTO vip VALUES ('@corp.dev', 'vip'), ('noisy@a.dev', 'mute');").unwrap();
         db.mail().execute("INSERT INTO messages(folder_id, uid, to_json) VALUES (2, 2, '[{\"addr\":\"noisy@a.dev\"}]')", []).unwrap();
-        let (found, next) = fresh_mail(&db, top, now, true).unwrap();
+        db.state().execute_batch("INSERT INTO vip VALUES ('@mutedcorp.dev', 'mute');").unwrap();
+        add(8, "News@mutedcorp.dev", 0, 0, 1000);
+        let (found, next) = fresh_mail(&db, top, now).unwrap();
         let threads: Vec<i64> = found.iter().map(|p| p["thread_id"].as_i64().unwrap()).collect();
-        assert_eq!(threads, [1, 6]);
-        assert!(fresh_mail(&db, next, now, true).unwrap().0.is_empty(), "each message buzzes once");
-        assert_eq!(fresh_mail(&db, top, now, false).unwrap().0.len(), 1, "without auto-VIP only the VIP list counts");
+        assert_eq!(threads, [1, 2, 4, 6]);
+        assert!(fresh_mail(&db, next, now).unwrap().0.is_empty(), "each message buzzes once");
     }
 
     #[test]
