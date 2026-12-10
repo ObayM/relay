@@ -37,6 +37,7 @@ bytes = "1"
 ring = "0.17"
 regex = { version = "1", default-features = false, features = ["std", "perf", "unicode"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+socket2 = { version = "0.6", features = ["all"] }
 
 [dev-dependencies]
 ece = "2.4"

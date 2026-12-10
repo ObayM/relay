@@ -14,6 +14,7 @@ pub type Session =
     async_imap::Session<FlagFilter<async_imap::DeflateStream<tokio_rustls::client::TlsStream<TcpStream>>>>;
 
 const TIMEOUT: Duration = Duration::from_secs(30);
+const DEAD_AFTER: Duration = Duration::from_secs(30);
 
 /// TLS on 993, AUTH=PLAIN, COMPRESS DEFLATE, ENABLE QRESYNC (PLAN 7.4).
 pub async fn connect(cfg: &Imap, acct: &Account) -> Result<Session> {
@@ -29,6 +30,11 @@ pub async fn connect(cfg: &Imap, acct: &Account) -> Result<Session> {
     let fut = async {
         let tcp = TcpStream::connect((cfg.host.as_str(), cfg.port)).await?;
         tcp.set_nodelay(true)?;
+        // A connection that died silently used to hang the next command for minutes (a send once waited 180 s on APPEND).
+        // With these the kernel gives up after 30 s of unanswered data, and probes an idle connection every minute.
+        let sock = socket2::SockRef::from(&tcp);
+        sock.set_tcp_user_timeout(Some(DEAD_AFTER))?;
+        sock.set_tcp_keepalive(&socket2::TcpKeepalive::new().with_time(Duration::from_secs(60)).with_interval(Duration::from_secs(10)).with_retries(3))?;
         let name = rustls::pki_types::ServerName::try_from(cfg.host.clone())?;
         let stream = TlsConnector::from(Arc::new(tls)).connect(name, tcp).await?;
         let mut client = Client::new(stream);

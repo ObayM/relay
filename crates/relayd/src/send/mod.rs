@@ -157,7 +157,7 @@ fn sweep_uploads(db: &Db, dir: &std::path::Path, now: i64) -> Result<usize> {
 }
 
 enum Outcome {
-    Sent(Option<String>),
+    Sent(Vec<u8>),
     Retry(String),
     Failed(String),
 }
@@ -175,7 +175,7 @@ async fn send_one(ctx: &Ctx, id: &str) -> Result<()> {
     };
 
     let outcome = match deliver(ctx, &item.draft, &msgid).await {
-        Ok(warn) => Outcome::Sent(warn),
+        Ok(sent_copy) => Outcome::Sent(sent_copy),
         Err(Fail::Smtp(smtp::SmtpError::Permanent(m))) => Outcome::Failed(m),
         Err(Fail::Smtp(smtp::SmtpError::Transient(m))) if (item.attempts as usize) < RETRY_MINS.len() => Outcome::Retry(m),
         Err(Fail::Smtp(smtp::SmtpError::Transient(m))) => Outcome::Failed(m),
@@ -184,11 +184,12 @@ async fn send_one(ctx: &Ctx, id: &str) -> Result<()> {
     {
         let conn = ctx.db.state();
         match &outcome {
-            Outcome::Sent(warn) => {
+            // Marked as soon as SMTP takes it: the Sent copy below can be slow, and a restart in between must not report a failed send.
+            Outcome::Sent(_) => {
                 let at = now_ms();
                 conn.execute(
-                    "UPDATE outbox SET status = 'sent', attempts = attempts + 1, last_error = ?, sent_msgid = ?, sent_at = ? WHERE id = ?",
-                    params![warn, msgid, at, id],
+                    "UPDATE outbox SET status = 'sent', attempts = attempts + 1, last_error = NULL, sent_msgid = ?, sent_at = ? WHERE id = ?",
+                    params![msgid, at, id],
                 )?;
                 conn.execute(
                     "INSERT OR REPLACE INTO followups(sent_msgid, thread_root_msgid, due, status)
@@ -224,7 +225,11 @@ async fn send_one(ctx: &Ctx, id: &str) -> Result<()> {
         crate::push::notify(serde_json::json!({ "kind": "failed", "subject": item.draft.subject, "error": m }), "high");
     }
     broadcast(ctx, id);
-    if matches!(outcome, Outcome::Sent(_)) {
+    if let Outcome::Sent(sent_copy) = outcome {
+        if let Some(warn) = file_sent(ctx, &item.draft, sent_copy).await {
+            ctx.db.state().execute("UPDATE outbox SET last_error = ? WHERE id = ?", params![warn, id])?;
+            broadcast(ctx, id);
+        }
         delete_draft(ctx, &item.draft.id)?;
     }
     Ok(())
@@ -241,8 +246,8 @@ impl From<anyhow::Error> for Fail {
     }
 }
 
-/// SMTP first, then the Sent copy and parent flags. Returns a note if the message went out but a follow-up step failed.
-async fn deliver(ctx: &Ctx, d: &Draft, msgid: &str) -> Result<Option<String>, Fail> {
+/// Builds the message and hands it to SMTP. Returns the copy for the Sent folder (it keeps the Bcc line).
+async fn deliver(ctx: &Ctx, d: &Draft, msgid: &str) -> Result<Vec<u8>, Fail> {
     let date = now_ms();
     let parent = match d.reply_to {
         Some(pid) => parent_of(&ctx.db, pid)?,
@@ -251,14 +256,18 @@ async fn deliver(ctx: &Ctx, d: &Draft, msgid: &str) -> Result<Option<String>, Fa
     let (html, parts) = resolve(ctx, d).await?;
     let opts = mime::Opts { msgid, date_ms: date, parent: parent.as_ref(), with_bcc: false, draft_id: None };
     let wire = mime::build(d, &html, parts.clone(), &opts)?;
+    let sent_copy = mime::build(d, &html, parts, &mime::Opts { with_bcc: true, ..opts })?;
     let mut seen_rcpt = HashSet::new();
     let rcpts: Vec<String> =
         d.to.iter().chain(&d.cc).chain(&d.bcc).map(|a| a.addr.clone()).filter(|a| seen_rcpt.insert(a.to_ascii_lowercase())).collect();
     smtp::send(&ctx.cfg.smtp, &ctx.cfg.account, &d.from.addr, &rcpts, &wire.bytes).await.map_err(Fail::Smtp)?;
+    Ok(sent_copy.bytes)
+}
 
+/// The Sent copy and the parent's flags, once the message is out. Returns a note if the copy couldn't be saved.
+async fn file_sent(ctx: &Ctx, d: &Draft, sent_copy: Vec<u8>) -> Option<String> {
     let mut warn = None;
-    let sent_copy = mime::build(d, &html, parts, &mime::Opts { with_bcc: true, ..opts })?;
-    if let Err(e) = save_sent(ctx, sent_copy.bytes).await {
+    if let Err(e) = save_sent(ctx, sent_copy).await {
         tracing::warn!(error = format!("{e:#}"), "saving to Sent failed");
         warn = Some(format!("sent, but saving a copy to Sent failed: {e:#}"));
     }
@@ -268,7 +277,7 @@ async fn deliver(ctx: &Ctx, d: &Draft, msgid: &str) -> Result<Option<String>, Fa
     if let Some(pid) = d.forward_of {
         let _ = ctx.engine.jobs.send(Job::Flag { message_id: pid, bit: store::FORWARDED, flag: "$Forwarded" });
     }
-    Ok(warn)
+    warn
 }
 
 fn folder_by_role(db: &Db, role: &str) -> Result<Option<(i64, String)>> {
@@ -284,12 +293,16 @@ async fn append(ctx: &Ctx, path: String, flags: &str, data: Vec<u8>) -> Result<O
         .jobs
         .send(Job::Append { path, flags: flags.into(), data, reply })
         .map_err(|_| anyhow!("imap worker is gone"))?;
-    tokio::time::timeout(Duration::from_secs(180), rx).await.context("APPEND timed out")?.context("APPEND dropped")?
+    tokio::time::timeout(Duration::from_secs(90), rx).await.context("APPEND timed out")?.context("APPEND dropped")?
 }
 
 async fn save_sent(ctx: &Ctx, data: Vec<u8>) -> Result<()> {
     let (fid, path) = folder_by_role(&ctx.db, "sent")?.context("no Sent folder")?;
-    append(ctx, path, "\\Seen", data).await?;
+    // A connection that died under the first try has been replaced by the time the second one runs.
+    if let Err(e) = append(ctx, path.clone(), "\\Seen", data.clone()).await {
+        tracing::warn!(error = format!("{e:#}"), "saving to Sent failed, trying once more");
+        append(ctx, path, "\\Seen", data).await?;
+    }
     let _ = ctx.engine.jobs.send(Job::SyncFolder(fid));
     Ok(())
 }

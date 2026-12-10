@@ -2,7 +2,7 @@ pub mod conn;
 pub mod sync;
 
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeSet, HashMap, VecDeque},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicI64, Ordering},
@@ -85,9 +85,11 @@ impl Backoff {
     }
 }
 
+/// Lives across reconnects, so a dropped connection doesn't lose what was waiting.
 #[derive(Default)]
 struct Queue {
-    direct: Vec<Job>,
+    /// Each with how many connections it has already failed on.
+    direct: VecDeque<(Job, u8)>,
     ops: bool,
     want: Vec<i64>,
     folders: BTreeSet<i64>,
@@ -103,7 +105,7 @@ impl Queue {
             Job::Ops => self.ops = true,
             Job::Discover => self.discover = true,
             Job::Bodies(ids) => self.want.extend(ids),
-            j @ (Job::Fetch { .. } | Job::Append { .. } | Job::Expunge { .. } | Job::Flag { .. }) => self.direct.push(j),
+            j @ (Job::Fetch { .. } | Job::Append { .. } | Job::Expunge { .. } | Job::Flag { .. }) => self.direct.push_back((j, 0)),
         }
     }
 
@@ -114,8 +116,9 @@ impl Queue {
 
 async fn worker(cfg: Arc<Config>, db: Db, key: Vec<u8>, mut rx: mpsc::UnboundedReceiver<Job>, engine: Engine) {
     let mut backoff = Backoff(0);
+    let mut q = Queue::default();
     loop {
-        match run_worker(&cfg, &db, &key, &mut rx, &engine, &mut backoff).await {
+        match run_worker(&cfg, &db, &key, &mut rx, &mut q, &engine, &mut backoff).await {
             Ok(()) => return,
             Err(e) => tracing::warn!(error = format!("{e:#}"), "imap worker disconnected"),
         }
@@ -129,6 +132,7 @@ async fn run_worker(
     db: &Db,
     key: &[u8],
     rx: &mut mpsc::UnboundedReceiver<Job>,
+    q: &mut Queue,
     engine: &Engine,
     backoff: &mut Backoff,
 ) -> Result<()> {
@@ -146,13 +150,12 @@ async fn run_worker(
     let active = Duration::from_secs(cfg.imap.poll_active_secs);
     let mut next_poll = Instant::now() + poll;
     let mut next_active = Instant::now() + active;
-    let mut q = Queue::default();
     loop {
         while let Ok(j) = rx.try_recv() {
             q.push(j);
         }
         if !q.is_empty() {
-            run_queue(&mut w, &mut q, &engine.events).await?;
+            run_queue(&mut w, q, &engine.events).await?;
             continue;
         }
         if w.fetch_bodies(&[]).await? > 0 {
@@ -194,27 +197,45 @@ fn answer<T>(reply: oneshot::Sender<Result<T>>, r: Result<T>) -> Result<()> {
     Ok(())
 }
 
-fn tolerate(what: &str, r: Result<()>) -> Result<()> {
+const DIRECT_TRIES: u8 = 3;
+
+/// Nobody waits on these jobs, so one that fails with the connection goes back in the queue for the next one.
+fn keep(q: &mut Queue, what: &str, job: Job, tries: u8, r: Result<()>) -> Result<()> {
     match r {
         Err(e) if conn::is_permanent(&e) => {
             tracing::warn!(error = format!("{e:#}"), "{what} refused");
             Ok(())
         }
-        r => r,
+        Err(e) => {
+            if tries + 1 < DIRECT_TRIES {
+                q.direct.push_front((job, tries + 1));
+            } else {
+                tracing::warn!(error = format!("{e:#}"), "{what} dropped after {DIRECT_TRIES} tries");
+            }
+            Err(e)
+        }
+        Ok(()) => Ok(()),
     }
 }
 
 /// Runs the highest priority tier: direct requests, then ops, then wanted bodies, then syncs.
 async fn run_queue(w: &mut sync::Worker, q: &mut Queue, events: &broadcast::Sender<ServerMsg>) -> Result<()> {
-    if !q.direct.is_empty() {
-        for j in std::mem::take(&mut q.direct) {
-            match j {
-                Job::Fetch { message_id, section, reply } => answer(reply, w.fetch_section(message_id, section.as_deref()).await)?,
-                Job::Append { path, flags, data, reply } => answer(reply, w.append(&path, &flags, &data).await)?,
-                Job::Expunge { path, uid } => tolerate("expunge", w.expunge_uid(&path, uid).await)?,
-                Job::Flag { message_id, bit, flag } => tolerate("flag", w.add_flag(message_id, bit, flag).await)?,
-                _ => {}
+    if let Some((j, tries)) = q.direct.pop_front() {
+        match j {
+            // Whoever asked has given up (and may have asked again), so a late APPEND would be a duplicate.
+            Job::Fetch { reply, .. } if reply.is_closed() => {}
+            Job::Append { reply, .. } if reply.is_closed() => {}
+            Job::Fetch { message_id, section, reply } => answer(reply, w.fetch_section(message_id, section.as_deref()).await)?,
+            Job::Append { path, flags, data, reply } => answer(reply, w.append(&path, &flags, &data).await)?,
+            Job::Expunge { path, uid } => {
+                let r = w.expunge_uid(&path, uid).await;
+                keep(q, "expunge", Job::Expunge { path, uid }, tries, r)?
             }
+            Job::Flag { message_id, bit, flag } => {
+                let r = w.add_flag(message_id, bit, flag).await;
+                keep(q, "flag", Job::Flag { message_id, bit, flag }, tries, r)?
+            }
+            _ => {}
         }
     } else if q.discover {
         q.discover = false;
@@ -290,5 +311,39 @@ async fn run_idle(
             IdleResponse::Timeout => s.noop().await?,
             IdleResponse::ManualInterrupt => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_job_that_fails_with_the_connection_is_kept_for_the_next_one() {
+        let mut q = Queue::default();
+        let job = || Job::Expunge { path: "Drafts".into(), uid: 7 };
+
+        assert!(keep(&mut q, "expunge", job(), 0, Ok(())).is_ok());
+        assert!(q.is_empty());
+
+        assert!(keep(&mut q, "expunge", job(), 0, Err(anyhow::Error::new(conn::ImapNo("no such mailbox".into())))).is_ok());
+        assert!(q.is_empty(), "the server said no, asking again won't help");
+
+        assert!(keep(&mut q, "expunge", job(), 0, Err(anyhow!("connection reset"))).is_err());
+        let (j, tries) = q.direct.pop_front().unwrap();
+        assert!(matches!(j, Job::Expunge { uid: 7, .. }));
+        assert_eq!(tries, 1);
+
+        assert!(keep(&mut q, "expunge", job(), DIRECT_TRIES - 1, Err(anyhow!("connection reset"))).is_err());
+        assert!(q.is_empty(), "given up after the last try");
+    }
+
+    #[test]
+    fn waiting_jobs_keep_their_order_behind_a_retried_one() {
+        let mut q = Queue::default();
+        q.push(Job::Flag { message_id: 1, bit: 4, flag: "\\Answered" });
+        let _ = keep(&mut q, "expunge", Job::Expunge { path: "Drafts".into(), uid: 7 }, 0, Err(anyhow!("connection reset")));
+        assert!(matches!(q.direct[0].0, Job::Expunge { .. }));
+        assert!(matches!(q.direct[1].0, Job::Flag { .. }));
     }
 }
