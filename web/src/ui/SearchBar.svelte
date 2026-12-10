@@ -212,7 +212,7 @@
 <style>
   .search {
     flex: none;
-    padding: 2px 16px 8px;
+    padding: 0 16px 8px;
   }
   .wrap {
     position: relative;
@@ -221,17 +221,15 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    height: 32px;
+    height: 36px;
     padding: 0 10px;
     border-radius: var(--radius);
     background: var(--field);
-    box-shadow: inset 0 0 0 1px var(--border);
     color: var(--text-3);
     transition: box-shadow 0.1s, background-color 0.1s;
   }
   .box.on {
-    background: var(--bg);
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 57%, transparent), 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent);
+    box-shadow: inset 0 0 0 1px var(--accent);
   }
   input {
     flex: 1;
@@ -346,7 +344,7 @@
     color: var(--text-3);
   }
   .compact .box {
-    height: 40px;
+    height: 44px;
   }
   .compact input {
     font-size: 16px;

@@ -1,4 +1,5 @@
 import { request, reason } from './compose.svelte'
+import { keepStorage } from './pwa'
 import { showToast } from './undo.svelte'
 
 export type PushState = 'unsupported' | 'denied' | 'off' | 'on'
@@ -44,6 +45,8 @@ export async function enablePush() {
   if ((await Notification.requestPermission()) !== 'granted') {
     return showToast('Notifications are blocked for Relay in this browser', { kind: 'error' })
   }
+  // Chrome only grants persistent storage to sites it trusts, and allowing notifications is one of its signals.
+  keepStorage()
   try {
     const { reg } = await current()
     if (!reg) throw new Error('The app isn’t installed yet, reload and try again')

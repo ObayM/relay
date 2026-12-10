@@ -492,7 +492,7 @@
     gap: 2px;
   }
   .who-addr {
-    font-size: 15px;
+    font-size: 14px;
     font-weight: 500;
     overflow-wrap: anywhere;
   }
@@ -514,7 +514,7 @@
     background: var(--ok);
   }
   .led.syncing {
-    background: var(--accent);
+    background: var(--text-2);
   }
   .led.offline {
     background: var(--star);
@@ -635,7 +635,7 @@
     padding: calc(10px + env(safe-area-inset-top)) 12px 6px 8px;
   }
   .narrow .head h2 {
-    font-size: 18px;
+    font-size: 16px;
   }
   .narrow .body {
     padding: 4px 16px calc(32px + env(safe-area-inset-bottom));

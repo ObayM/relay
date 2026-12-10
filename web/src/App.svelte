@@ -10,7 +10,7 @@
   import { onBack } from './lib/back'
   import { closeSession, compose, initCompose, openDraftMessage, openMailto, openNew } from './lib/compose.svelte'
   import { loadFirstFrame, watchInbox } from './lib/firstframe'
-  import { getPref, readerMode, setPref, splitFraction, type ReaderMode } from './lib/prefs'
+  import { clampListWidth, getPref, LIST_MAX, LIST_MIN, listWidth, readerMode, setPref, type ReaderMode } from './lib/prefs'
   import { parseLaunch } from './lib/mailto'
   import type { Ctx } from './lib/palette'
   import { initOutbox, outboxCounts } from './lib/outbox.svelte'
@@ -46,7 +46,7 @@
   let sidebarOpen = $state(getPref('sidebar') !== 'closed')
   let drawer = $state(false)
   let mode = $state<ReaderMode>(readerMode())
-  let split = $state(splitFraction())
+  let listW = $state(listWidth())
   let list: ThreadList | undefined = $state()
   let found: SearchList | undefined = $state()
   let bar: SearchBar | undefined = $state()
@@ -70,7 +70,7 @@
   const searching = $derived(search.q.trim() !== '')
   const cur = $derived(searching ? found : list)
   const selected = $derived(cur?.selectionCount() ?? 0)
-  const title = $derived(searching ? 'Search' : route.folder === 'inbox' ? 'Inbox' : scheduledView ? 'Scheduled' : (folder?.name ?? ''))
+  const title = $derived(searching ? 'Search' : route.folder === 'inbox' ? 'Inbox' : scheduledView ? 'Scheduled' : (folder ? folderName(folder) : ''))
   const effMode = $derived(narrow ? 'full' : mode)
   const seed = $derived(ff && folderId === ff.inboxId ? ff.rows : null)
   const open = $derived(route.thread != null)
@@ -314,7 +314,7 @@
     screen_out: () => reader?.screen('out') ?? false,
   }
 
-  const SCREENED: Record<string, string> = { inbox: 'Inbox', feed: 'Feed', papertrail: 'Paper Trail' }
+  const SCREENED: Record<string, string> = { inbox: 'Inbox', feed: 'Newsletters', papertrail: 'Receipts' }
 
   function screened(to: string, addr: string, moved: number) {
     if (route.thread != null) list?.drop([route.thread])
@@ -363,11 +363,11 @@
     const el = e.currentTarget as HTMLElement
     const rect = content!.getBoundingClientRect()
     el.setPointerCapture(e.pointerId)
-    const move = (ev: PointerEvent) => (split = Math.min(0.8, Math.max(0.2, (ev.clientX - rect.left) / rect.width)))
+    const move = (ev: PointerEvent) => (listW = clampListWidth(ev.clientX - rect.left))
     const up = () => {
       el.removeEventListener('pointermove', move)
       el.removeEventListener('pointerup', up)
-      setPref('split', String(split))
+      setPref('list-width', String(listW))
     }
     el.addEventListener('pointermove', move)
     el.addEventListener('pointerup', up)
@@ -375,15 +375,15 @@
 
   function nudge(e: KeyboardEvent) {
     if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
-    split = Math.min(0.8, Math.max(0.2, split + (e.key === 'ArrowLeft' ? -0.02 : 0.02)))
-    setPref('split', String(split))
+    listW = clampListWidth(listW + (e.key === 'ArrowLeft' ? -16 : 16))
+    setPref('list-width', String(listW))
     e.preventDefault()
   }
 </script>
 
 <svelte:window onkeydown={onKey} />
 
-<div class="app" class:narrow>
+<div class="app" class:narrow class:flush={!narrow && !sidebarOpen}>
   {#if narrow ? drawer : sidebarOpen}
     {#if narrow}<button class="scrim" aria-label="Close menu" onclick={() => (drawer = false)}></button>{/if}
     <aside class:drawer={narrow}>
@@ -409,15 +409,15 @@
     </aside>
   {/if}
 
-  <main class="content" bind:this={content} style="--split: {split * 100}%">
-    <div class="listpane" class:side={open && effMode === 'side'} class:hidden={open && effMode === 'full'}>
+  <main class="content" bind:this={content} style="--lw: min({listW}px, calc(100% - {LIST_MIN}px))">
+    <div class="listpane" class:side={effMode === 'side'} class:hidden={open && effMode === 'full'}>
       <header class="top">
         {#if !narrow && !sidebarOpen}
           <button class="menu" onclick={toggleSidebar} aria-label="Folders"><Menu size={18} strokeWidth={1.5} /></button>
         {/if}
         {#if selected}
           <button class="bar-btn" onclick={() => cur?.clearSelection()} aria-label="Clear selection" title="Clear selection (Esc)"><X size={18} strokeWidth={1.5} /></button>
-          <h1>{selected} selected</h1>
+          <h1 class="sel">{selected} selected</h1>
           <span class="grow"></span>
           <button class="bar-btn" onclick={() => cur?.act('archive')} aria-label="Archive" title="Archive (e)"><Archive size={18} strokeWidth={1.5} /></button>
           <button class="bar-btn" onclick={askTrash} aria-label="Trash" title="Trash (#)"><Trash size={18} strokeWidth={1.5} /></button>
@@ -439,7 +439,7 @@
             folder={folderId}
             {folderRole}
             openId={route.thread}
-            compact={narrow}
+            touch={narrow}
             {me}
             {seed}
             empty={route.folder === 'inbox' ? 'All done.' : 'Nothing here.'}
@@ -450,7 +450,7 @@
         {/if}
       </div>
       {#if searching}
-        <SearchList bind:this={found} openId={route.thread} compact={narrow} {me} onOpen={openThread} onClose={closeThread} onSnooze={askSnooze} />
+        <SearchList bind:this={found} openId={route.thread} touch={narrow} {me} onOpen={openThread} onClose={closeThread} onSnooze={askSnooze} />
       {/if}
       {#if narrow}
         <PhoneBar
@@ -468,7 +468,7 @@
       {/if}
     </div>
 
-    {#if route.thread != null}
+    {#if effMode === 'side' || route.thread != null}
       {#if effMode === 'side'}
         <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
         <div
@@ -476,36 +476,39 @@
           role="separator"
           aria-orientation="vertical"
           aria-label="Resize reader"
-          aria-valuenow={Math.round(split * 100)}
-          aria-valuemin={20}
-          aria-valuemax={80}
+          aria-valuenow={listW}
+          aria-valuemin={LIST_MIN}
+          aria-valuemax={LIST_MAX}
           tabindex="0"
-          style="left: {split * 100}%"
           onpointerdown={resize}
           onkeydown={nudge}
         ></div>
       {/if}
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-      <div class="pane {effMode}" onclick={(e) => effMode === 'center' && e.target === e.currentTarget && closeThread()} style="--split: {split * 100}%">
-        <div class="card">
-          <Reader
-            bind:this={reader}
-            inline={inlineHere}
-            threadId={route.thread}
-            mode={effMode}
-            {narrow}
-            {me}
-            {folderRole}
-            onMode={setMode}
-            onClose={closeThread}
-            onStep={(d) => cur?.move(d)}
-            onAct={(op) => cur?.act(op, { ids: [route.thread!] })}
-            onMove={() => askMove([route.thread!])}
-            onDelete={() => (deleteIds = [route.thread!])}
-            onScreened={screened}
-            onSortSender={(a) => (rulesFor = a)}
-          />
-        </div>
+      <div class="pane {effMode}" onclick={(e) => effMode === 'center' && e.target === e.currentTarget && closeThread()}>
+        {#if route.thread != null}
+          <div class="card">
+            <Reader
+              bind:this={reader}
+              inline={inlineHere}
+              threadId={route.thread}
+              mode={effMode}
+              {narrow}
+              {me}
+              {folderRole}
+              onMode={setMode}
+              onClose={closeThread}
+              onStep={(d) => cur?.move(d)}
+              onAct={(op) => cur?.act(op, { ids: [route.thread!] })}
+              onMove={() => askMove([route.thread!])}
+              onDelete={() => (deleteIds = [route.thread!])}
+              onScreened={screened}
+              onSortSender={(a) => (rulesFor = a)}
+            />
+          </div>
+        {:else}
+          <div class="none">No conversation selected</div>
+        {/if}
       </div>
     {/if}
   </main>
@@ -518,7 +521,7 @@
       onPick={(f) => {
         const ids = moveIds!
         moveIds = null
-        cur?.act('move', { ids, folderId: f.id, name: f.name })
+        cur?.act('move', { ids, folderId: f.id, name: folderName(f) })
       }}
     />
   {/if}
@@ -621,6 +624,10 @@
   .app {
     display: flex;
     height: 100%;
+    background: var(--frame);
+  }
+  .app.narrow {
+    background: var(--bg);
   }
   aside {
     flex: none;
@@ -641,7 +648,19 @@
     position: relative;
     flex: 1;
     min-width: 0;
-    height: 100%;
+    margin: 8px 8px 8px 0;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sheet);
+    background: var(--bg);
+  }
+  .flush .content {
+    margin-left: 8px;
+  }
+  .narrow .content {
+    margin: 0;
+    border: 0;
+    border-radius: 0;
   }
   .listpane {
     position: absolute;
@@ -651,7 +670,7 @@
   }
   .listpane.side {
     right: auto;
-    width: var(--split);
+    width: var(--lw);
   }
   .listpane.hidden {
     visibility: hidden;
@@ -661,8 +680,8 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    height: 56px;
-    padding: 8px 16px 0 20px;
+    height: 60px;
+    padding: 12px 16px 4px;
   }
   .top h1 {
     margin: 0;
@@ -670,14 +689,20 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: 22px;
-    line-height: 30px;
+    font-size: 26px;
+    line-height: 34px;
     font-weight: 700;
-    letter-spacing: -0.01em;
+    letter-spacing: -0.02em;
+  }
+  .top h1.sel {
+    font-size: 16px;
+    line-height: 24px;
+    font-weight: 600;
+    letter-spacing: 0;
   }
   .top .sub {
     flex: none;
-    margin-top: 3px;
+    margin-top: 6px;
     color: var(--text-3);
     font-size: 14px;
   }
@@ -687,7 +712,7 @@
     place-items: center;
     width: 32px;
     height: 32px;
-    margin-left: -8px;
+    margin-left: -4px;
     border-radius: var(--radius);
     color: var(--text-2);
   }
@@ -713,17 +738,14 @@
     height: 44px;
   }
   .narrow .top {
-    height: 56px;
-    padding: 4px 8px 0 16px;
-  }
-  .narrow .top h1 {
-    font-size: 26px;
-    line-height: 34px;
+    height: 60px;
+    padding: 8px 8px 0 16px;
   }
   .resizer {
     position: absolute;
     top: 0;
     bottom: 0;
+    left: var(--lw);
     z-index: 5;
     width: 7px;
     margin-left: -3px;
@@ -738,18 +760,24 @@
   }
   .resizer:hover::after,
   .resizer:active::after {
-    background: var(--accent);
+    background: var(--control);
   }
   .pane {
     position: absolute;
     inset: 0;
   }
   .pane.side {
-    left: var(--split);
+    left: var(--lw);
   }
   .pane.side .card,
   .pane.full .card {
     height: 100%;
+  }
+  .none {
+    height: 100%;
+    display: grid;
+    place-items: center;
+    color: var(--text-3);
   }
   .pane.center {
     z-index: 20;

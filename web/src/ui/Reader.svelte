@@ -372,13 +372,13 @@
     ontouchcancel={(e) => touch(e, 'end')}
   >
     {#if view && folderRole === 'screener' && sender}
-      <div class="screener" role="group" aria-label="Screener">
+      <div class="screener" role="group" aria-label="New sender">
         <span class="callout-icon"><UserCheck size={18} strokeWidth={1.6} /></span>
         <p><strong>{sender.name || sender.addr}</strong>{#if sender.name}{' '}<span class="addr">{sender.addr}</span>{/if} wants to email you.</p>
         <div class="choices">
           <button class="btn primary sm" disabled={screening} onclick={() => screen('inbox')} title="Let in (y)">Let in</button>
-          <button class="btn sm" disabled={screening} onclick={() => screen('feed')}>Feed</button>
-          <button class="btn sm" disabled={screening} onclick={() => screen('papertrail')}>Paper Trail</button>
+          <button class="btn sm" disabled={screening} onclick={() => screen('feed')}>Newsletters</button>
+          <button class="btn sm" disabled={screening} onclick={() => screen('papertrail')}>Receipts</button>
           <button class="btn ghost sm" disabled={screening} onclick={() => screen('out')} title="Screen out (Shift+N)">Screen out</button>
         </div>
       </div>
@@ -432,8 +432,8 @@
     display: flex;
     align-items: center;
     gap: 2px;
-    height: 44px;
-    padding: 0 10px;
+    height: 48px;
+    padding: 0 16px;
   }
   .grow {
     flex: 1;
@@ -446,8 +446,8 @@
   .icon {
     display: grid;
     place-items: center;
-    width: 30px;
-    height: 30px;
+    width: 32px;
+    height: 32px;
     border-radius: var(--radius);
     color: var(--text-2);
     transition: background-color 0.08s;
@@ -501,7 +501,7 @@
     gap: 6px;
   }
   .menu {
-    top: 34px;
+    top: 36px;
     right: 0;
   }
   @media (max-width: 899px) {
@@ -512,9 +512,13 @@
     .bar {
       height: 52px;
       gap: 0;
+      padding: 0 8px;
     }
     .menu {
       top: 48px;
+    }
+    .scroll {
+      padding: 12px 16px 96px;
     }
   }
   .icon.on {
@@ -525,25 +529,24 @@
     flex: 1;
     min-height: 0;
     overflow-y: auto;
-    padding: 20px clamp(16px, 5%, 56px) 96px;
+    padding: 16px 24px 96px;
   }
   .scroll > :global(*) {
-    max-width: 760px;
+    max-width: 720px;
     margin-left: auto;
     margin-right: auto;
   }
   h2 {
-    margin: 0 auto 6px;
-    padding: 0 12px;
-    font-size: 30px;
-    line-height: 38px;
-    font-weight: 700;
-    letter-spacing: -0.015em;
+    margin: 0 auto 4px;
+    font-size: 22px;
+    line-height: 28px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
     overflow-wrap: anywhere;
   }
   .people {
-    margin: 0 auto 20px;
-    padding: 0 12px;
+    margin: 0 auto 16px;
+    font-size: 13px;
     color: var(--text-2);
   }
   .thread > :global(* + *) {
@@ -551,7 +554,7 @@
   }
   .fold {
     width: 100%;
-    padding: 10px 16px;
+    padding: 10px 8px;
     text-align: left;
     color: var(--text-2);
     font-weight: 500;

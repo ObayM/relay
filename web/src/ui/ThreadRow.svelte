@@ -19,7 +19,9 @@
     row,
     top,
     height,
-    compact,
+    touch,
+    stacked,
+    first,
     selected,
     checked,
     selecting,
@@ -36,7 +38,12 @@
     row: ThreadRow | undefined
     top: number
     height: number
-    compact: boolean
+    /** Swipe, long-press and tap-to-select: no hover affordances. */
+    touch: boolean
+    /** Three-line layout for a narrow list pane. */
+    stacked: boolean
+    /** First row of its date group, so it gets no divider above it. */
+    first: boolean
     selected: boolean
     checked: boolean
     selecting: boolean
@@ -83,7 +90,7 @@
   }
 
   function down(e: PointerEvent) {
-    if (!compact || e.pointerType !== 'touch' || !row) return
+    if (!touch || e.pointerType !== 'touch' || !row) return
     start = { x: e.clientX, y: e.clientY }
     swallow = false
     press = setTimeout(() => {
@@ -148,7 +155,9 @@
     class:selected
     class:checked
     class:selecting
-    class:compact
+    class:touch
+    class:stacked
+    class:first
     class:dragging
     role="option"
     tabindex="-1"
@@ -161,24 +170,24 @@
     onpointermove={move}
     onpointerup={up}
     onpointercancel={reset}
-    oncontextmenu={(e) => compact && e.preventDefault()}
+    oncontextmenu={(e) => touch && e.preventDefault()}
   >
     {#if row}
       <span class="lead">
-        <span class="dot"></span>
         <input class="chk" type="checkbox" {checked} aria-label="Select conversation" onclick={(e) => (e.stopPropagation(), ontoggle())} />
       </span>
-      {#if compact}
+      {#if stacked}
         <div class="two">
           <div class="l1">
             <span class="from" dir="auto">{senderSummary(row.participants, row.count, me)}</span>
             <span class="date" class:wake={waking}>{when}</span>
           </div>
           <div class="l2">
-            <span class="text">{#if badge}<span class="badge">{badge}</span>{/if}<span class="subj" dir="auto">{row.subject || '(no subject)'}</span><span class="snip" dir="auto">{' · '}{@render snippet(row.snippet)}</span></span>
+            <span class="text">{#if badge}<span class="badge">{badge}</span>{/if}<span class="subj" dir="auto">{row.subject || '(no subject)'}</span></span>
             {#if row.attach}<Paperclip size={14} strokeWidth={1.5} />{/if}
             {#if row.starred}<Star size={14} strokeWidth={1.5} class="star" />{/if}
           </div>
+          <div class="l3"><span class="snip" dir="auto">{@render snippet(row.snippet)}</span></div>
         </div>
       {:else}
         <span class="from" dir="auto">{senderSummary(row.participants, row.count, me)}</span>
@@ -186,7 +195,8 @@
         {#if row.attach}<Paperclip size={16} strokeWidth={1.5} />{/if}
         {#if row.starred}<Star size={16} strokeWidth={1.5} class="star" />{/if}
         <span class="date" class:wake={waking}>{when}</span>
-        {#if hover}
+      {/if}
+      {#if hover && !touch}
         <span class="acts">
           <button aria-label="Archive" title="Archive (e)" onclick={(e) => act(e, 'archive')}><Archive size={16} strokeWidth={1.5} /></button>
           <button aria-label="Trash" title="Trash (#)" onclick={(e) => act(e, 'trash')}><Trash size={16} strokeWidth={1.5} /></button>
@@ -207,7 +217,6 @@
             {#if row.unread}<MailOpen size={16} strokeWidth={1.5} />{:else}<Mail size={16} strokeWidth={1.5} />{/if}
           </button>
         </span>
-        {/if}
       {/if}
     {/if}
   </div>
@@ -227,6 +236,7 @@
     display: flex;
     align-items: center;
     padding: 0 20px;
+    border-radius: var(--radius);
     background: var(--star);
     color: #fff;
   }
@@ -240,7 +250,7 @@
     margin-right: 6px;
   }
   .date.wake {
-    color: var(--star);
+    color: var(--wake);
   }
   .row {
     --row-bg: var(--bg);
@@ -249,11 +259,26 @@
     display: flex;
     align-items: center;
     gap: 12px;
-    padding: 0 12px;
+    padding: 0 8px;
     border-radius: var(--radius);
     cursor: default;
     color: var(--text-2);
     background: var(--row-bg);
+  }
+  .row::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 8px;
+    right: -8px;
+    height: 1px;
+    background: var(--divider);
+  }
+  .row.first::before,
+  .row.selected::before,
+  .row.checked::before,
+  .row:where(:not(.touch)):hover::before {
+    display: none;
   }
   .row.dragging {
     transition: none;
@@ -261,7 +286,7 @@
   .row:not(.dragging) {
     transition: transform 0.15s ease-out;
   }
-  .row:hover {
+  .row:where(:not(.touch)):hover {
     --row-bg: var(--hover-solid);
   }
   .row.selected {
@@ -277,31 +302,18 @@
     width: 16px;
     height: 16px;
   }
-  .dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-  }
-  .unread .dot {
-    background: var(--accent);
-  }
   .chk {
     display: none;
-    width: 15px;
-    height: 15px;
+    width: 16px;
+    height: 16px;
     margin: 0;
     accent-color: var(--accent);
     cursor: pointer;
   }
-  .row:not(.compact):hover .chk,
+  .row:not(.touch):hover .chk,
   .row.checked .chk,
   .row.selecting .chk {
     display: block;
-  }
-  .row:not(.compact):hover .dot,
-  .row.checked .dot,
-  .row.selecting .dot {
-    display: none;
   }
   .from {
     flex: none;
@@ -341,11 +353,14 @@
     min-width: 56px;
     text-align: right;
     font-size: 12px;
+    color: var(--text-3);
+  }
+  .row.selected:not(.unread) .date,
+  .row.checked:not(.unread) .date {
     color: var(--text-2);
   }
   .unread .date {
     color: var(--text);
-    font-weight: 500;
   }
   .row :global(.star) {
     color: var(--star);
@@ -362,13 +377,13 @@
     right: 6px;
     transform: translateY(-50%);
     gap: 1px;
-    padding-left: 16px;
-    background: linear-gradient(to right, transparent, var(--row-bg) 16px);
+    padding-left: 8px;
+    background: var(--row-bg);
   }
   .row:hover .acts {
     display: flex;
   }
-  .row:hover .date {
+  .row:not(.touch):hover .date {
     visibility: hidden;
   }
   .acts button {
@@ -388,24 +403,30 @@
     color: var(--star);
     fill: var(--star);
   }
-  .compact {
-    align-items: flex-start;
-    padding: 12px 16px 0 8px;
-    gap: 6px;
-    border-radius: 0;
+  .stacked .acts {
+    top: 8px;
+    transform: none;
+  }
+  .touch {
     touch-action: pan-y;
     user-select: none;
     -webkit-user-select: none;
   }
-  .cell:has(.compact) {
-    left: 0;
-    right: 0;
+  .stacked .lead {
+    position: absolute;
+    left: 8px;
+    top: 11px;
+    display: none;
   }
-  .compact .lead {
-    width: 16px;
-    height: 20px;
+  .stacked.touch .lead {
+    top: 9px;
   }
-  .compact .chk {
+  .stacked:not(.touch):hover .lead,
+  .stacked.checked .lead,
+  .stacked.selecting .lead {
+    display: grid;
+  }
+  .stacked.touch .chk {
     width: 20px;
     height: 20px;
   }
@@ -414,27 +435,44 @@
     min-width: 0;
     display: flex;
     flex-direction: column;
-    gap: 3px;
+    gap: 1px;
+    padding-left: 0;
+    transition: padding-left 0.12s var(--ease);
+  }
+  .stacked:not(.touch):hover .two,
+  .stacked.checked .two,
+  .stacked.selecting .two {
+    padding-left: 28px;
   }
   .l1,
-  .l2 {
+  .l2,
+  .l3 {
     display: flex;
     align-items: center;
     gap: 8px;
     min-width: 0;
+    line-height: 20px;
   }
   .l1 .from {
     flex: 1;
     width: auto;
     min-width: 0;
-    font-size: 15px;
-    line-height: 20px;
   }
-  .l2 {
-    font-size: 14px;
+  .touch .l1 .from {
+    font-size: 15px;
   }
   .l2 > :global(svg) {
     flex: none;
     color: var(--text-3);
+  }
+  .l3 {
+    font-size: 13px;
+    line-height: 18px;
+  }
+  .l3 .snip {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 </style>

@@ -21,9 +21,13 @@ export function readerMode(): ReaderMode {
   return v === 'center' || v === 'full' ? v : 'side'
 }
 
-export function splitFraction(): number {
-  const v = Number(getPref('split'))
-  return v >= 0.2 && v <= 0.8 ? v : 0.4
+export const LIST_MIN = 320
+export const LIST_MAX = 520
+export const clampListWidth = (px: number) => Math.min(LIST_MAX, Math.max(LIST_MIN, Math.round(px)))
+
+export function listWidth(): number {
+  const v = Number(getPref('list-width'))
+  return v ? clampListWidth(v) : 380
 }
 
 export type MarkRead = 'open' | 'delay' | 'manual'

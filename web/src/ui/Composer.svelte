@@ -633,7 +633,7 @@
     box-shadow: 0 0 0 1px var(--border), 0 4px 16px rgb(15 15 15 / 0.06);
   }
   .composer.over {
-    outline: 2px dashed var(--accent);
+    outline: 2px dashed var(--text-3);
     outline-offset: -4px;
   }
   .head {
@@ -678,7 +678,7 @@
   }
   .subj-row .subject {
     height: 40px;
-    font-size: 20px;
+    font-size: 16px;
     font-weight: 600;
     letter-spacing: -0.01em;
   }
@@ -743,8 +743,8 @@
     min-height: 120px;
     outline: none;
     overflow-wrap: anywhere;
-    font-size: 15px;
-    line-height: 25px;
+    font-size: 14px;
+    line-height: 24px;
   }
   .editor :global(.pm > :first-child) {
     margin-top: 0;
@@ -764,17 +764,17 @@
   }
   .editor :global(.pm h1) {
     margin: 16px 0 8px;
-    font-size: 20px;
+    font-size: 22px;
     line-height: 28px;
   }
   .editor :global(.pm h2) {
     margin: 16px 0 8px;
-    font-size: 17px;
+    font-size: 16px;
     line-height: 24px;
   }
   .editor :global(.pm h3) {
     margin: 12px 0 8px;
-    font-size: 15px;
+    font-size: 14px;
     line-height: 22px;
   }
   .editor :global(.pm ul),
@@ -913,7 +913,7 @@
     left: 0;
     bottom: 0;
     height: 2px;
-    background: var(--accent);
+    background: var(--text);
   }
   .warn,
   .error {
@@ -952,7 +952,6 @@
     background: var(--primary);
     color: var(--on-primary);
     font-weight: 500;
-    box-shadow: inset 0 0 0 1px rgb(15 15 15 / 0.1);
     transition: background-color 0.1s;
   }
   .send {
@@ -968,7 +967,7 @@
   }
   .send:hover,
   .later:hover {
-    background: color-mix(in srgb, var(--primary) 88%, #000);
+    background: color-mix(in srgb, var(--primary) 86%, var(--bg));
   }
   .menu {
     left: 0;
@@ -1007,7 +1006,7 @@
     display: grid;
     place-items: center;
     background: color-mix(in srgb, var(--bg) 85%, transparent);
-    color: var(--accent);
+    color: var(--text);
     font-weight: 600;
     pointer-events: none;
   }

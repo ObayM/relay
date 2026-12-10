@@ -26,9 +26,9 @@ const BY_ROLE: Record<string, typeof Folder> = {
 export const folderIcon = (role: string | null | undefined) => (role && BY_ROLE[role]) || Folder
 
 export const ROLE_ORDER = ['inbox', 'screener', 'feed', 'papertrail', 'snoozed', 'drafts', 'sent', 'archive', 'spam', 'trash']
-const NAMES: Record<string, string> = { inbox: 'Inbox', spam: 'Spam' }
+const NAMES: Record<string, string> = { inbox: 'Inbox', spam: 'Spam', screener: 'New senders', feed: 'Newsletters', papertrail: 'Receipts' }
 
-export const folderName = (f: { role: string | null; name: string }) => (f.role && NAMES[f.role]) || f.name
+export const folderName = (f: { role?: string | null; name: string }) => (f.role && NAMES[f.role]) || f.name
 
 export function folderOrder<T extends { role: string | null; path: string }>(list: T[]): T[] {
   const rank = (f: T) => (f.role && ROLE_ORDER.includes(f.role) ? ROLE_ORDER.indexOf(f.role) : ROLE_ORDER.length)

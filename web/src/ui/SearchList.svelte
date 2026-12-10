@@ -8,14 +8,14 @@
 
   let {
     openId,
-    compact,
+    touch,
     me,
     onOpen,
     onClose,
     onSnooze,
   }: {
     openId: number | null
-    compact: boolean
+    touch: boolean
     me: string
     onOpen: (id: number) => void
     onClose: () => void
@@ -31,7 +31,15 @@
   const now = Date.now()
 
   const rows = $derived(search.rows)
-  const rowH = $derived(compact ? 68 : 40)
+  let width = $state(0)
+  const stacked = $derived(touch || width < 560)
+  const rowH = $derived(stacked ? 76 : 44)
+
+  $effect(() => {
+    const ro = new ResizeObserver(() => viewport.clientWidth && (width = viewport.clientWidth))
+    ro.observe(viewport)
+    return () => ro.disconnect()
+  })
   const total = $derived(rows.length)
   const showEmpty = $derived(search.settled && !search.loading && total === 0)
 
@@ -188,14 +196,16 @@
 </script>
 
 <div class="list" bind:this={viewport} role="listbox" tabindex="-1">
-  <div class="spacer" style="height: {total * rowH + (compact ? FAB_ROOM : 0)}px">
+  <div class="spacer" style="height: {total * rowH + (touch ? FAB_ROOM : 0)}px">
     {#each rows as r, i (r.row.id)}
       <ThreadRowView
         row={r.row}
         hit={r.hit}
         top={i * rowH}
         height={rowH}
-        {compact}
+        {touch}
+        {stacked}
+        first={i === 0}
         {me}
         {now}
         selected={i === cursor}
@@ -203,7 +213,7 @@
         selecting={selected.size > 0}
         onclick={() => {
           cursor = i
-          if (compact && selected.size) toggleSelect()
+          if (touch && selected.size) toggleSelect()
           else openAt(i)
         }}
         onprefetch={(id) => void store.prefetchThreads([id])}

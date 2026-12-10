@@ -57,11 +57,11 @@
     align-items: center;
     justify-content: center;
     gap: 2px;
-    height: 54px;
+    height: 56px;
     font-size: 11px;
     font-weight: 500;
     line-height: 14px;
-    color: var(--text-3);
+    color: var(--text-2);
   }
   .bar button.on {
     color: var(--text);
@@ -84,10 +84,10 @@
     height: 17px;
     padding: 0 5px;
     border-radius: 9px;
-    background: var(--accent);
-    color: var(--on-accent);
+    background: var(--text);
+    color: var(--bg);
     box-shadow: 0 0 0 2px var(--bg);
-    font-size: 10px;
+    font-size: 11px;
     font-weight: 600;
     line-height: 17px;
   }

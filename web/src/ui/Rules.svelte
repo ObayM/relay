@@ -31,8 +31,8 @@
   ]
   const ACTIONS: [string, string][] = [
     ['inbox', 'Keep in Inbox'],
-    ['feed', 'Feed'],
-    ['papertrail', 'Paper Trail'],
+    ['feed', 'Newsletters'],
+    ['papertrail', 'Receipts'],
     ['archive', 'Archive'],
     ['trash', 'Trash'],
     ['read', 'Mark read'],
@@ -40,9 +40,9 @@
     ['folder', 'Move to folder'],
   ]
   const SWITCHES: [keyof Sorting, string, string][] = [
-    ['screener', 'Screener', 'First-time senders wait in the Screener until you let them in or screen them out.'],
-    ['feed', 'Feed', 'Newsletters and other bulk mail go to Feed.'],
-    ['paper_trail', 'Paper Trail', 'Receipts, orders and shipping updates go to Paper Trail.'],
+    ['screener', 'New senders', 'First-time senders wait in New senders until you let them in or screen them out.'],
+    ['feed', 'Newsletters', 'Newsletters and other bulk mail go to Newsletters.'],
+    ['paper_trail', 'Receipts', 'Receipts, orders and shipping updates go to Receipts.'],
   ]
   const label = (list: [string, string][], k: string) => list.find(([id]) => id === k)?.[1] ?? k
 

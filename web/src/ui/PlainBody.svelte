@@ -30,8 +30,8 @@
 
 <style>
   .plain {
-    font-size: 15px;
-    line-height: 25px;
+    font-size: 14px;
+    line-height: 24px;
     overflow-wrap: anywhere;
     color: var(--text);
   }

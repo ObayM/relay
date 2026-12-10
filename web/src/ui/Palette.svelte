@@ -29,7 +29,7 @@
   import Trash from '@lucide/svelte/icons/trash'
   import Undo2 from '@lucide/svelte/icons/undo-2'
   import Webhook from '@lucide/svelte/icons/webhook'
-  import { folderIcon } from './folderIcon'
+  import { folderIcon, folderName } from './folderIcon'
   import { buildBlocks, parseRecents, pushRecentId, type Ctx, type Item } from '../lib/palette'
   import { getPref, setPref, type ReaderMode } from '../lib/prefs'
   import type { SettingsSection } from './Settings.svelte'
@@ -95,7 +95,7 @@
       out.push({ id: `act:${s.id}`, title, section: 'Actions', hint: hint(s.id) })
     }
     for (const f of ctx.folders) {
-      out.push({ id: `go:${f.id}`, title: f.name, section: 'Go to', detail: f.path !== f.name ? f.path : undefined, keywords: f.path })
+      out.push({ id: `go:${f.id}`, title: folderName(f), section: 'Go to', detail: f.path !== f.name ? f.path : undefined, keywords: `${f.path} ${f.name}` })
     }
     out.push(...messages)
     for (const [t, label] of THEMES) {
@@ -111,7 +111,7 @@
     out.push({ id: 'set:open:reading', title: 'Reading settings', section: 'Settings', keywords: 'mark read images auto advance next' })
     out.push({ id: 'set:open:writing', title: 'Undo send window', section: 'Settings', keywords: 'compose delay' })
     out.push({ id: 'set:identities', title: 'Identities and signatures', section: 'Settings', keywords: 'from address alias signature catch-all' })
-    out.push({ id: 'set:rules', title: 'Sorting and rules', section: 'Settings', keywords: 'screener feed paper trail filter rule newsletter receipt' })
+    out.push({ id: 'set:rules', title: 'Sorting and rules', section: 'Settings', keywords: 'screener new senders feed paper trail filter rule newsletter receipt' })
     out.push({ id: 'set:tokens', title: 'API tokens', section: 'Settings', keywords: 'developer cli agent api key' })
     out.push({ id: 'set:hooks', title: 'Hooks and recent runs', section: 'Settings', keywords: 'developer automation webhook exec script log' })
     out.push({ id: 'set:sidebar', title: ctx.sidebarOpen ? 'Hide sidebar' : 'Show sidebar', section: 'Settings', hint: '[', keywords: 'folders' })

@@ -1,12 +1,13 @@
 <script lang="ts">
-  import ChevronDown from '@lucide/svelte/icons/chevron-down'
   import ChevronRight from '@lucide/svelte/icons/chevron-right'
   import CalendarClock from '@lucide/svelte/icons/calendar-clock'
   import Search from '@lucide/svelte/icons/search'
   import Settings from '@lucide/svelte/icons/settings'
   import SquarePen from '@lucide/svelte/icons/square-pen'
+  import { untrack } from 'svelte'
+  import { getPref, setPref } from '../lib/prefs'
   import type { FolderRow, SyncStatus } from '../lib/types'
-  import { folderIcon, folderName, ROLE_ORDER } from './folderIcon'
+  import { folderIcon, folderName } from './folderIcon'
 
   let {
     folders,
@@ -34,17 +35,43 @@
     me: string
   } = $props()
 
-  const ROLES = ROLE_ORDER
+  const TOP = ['inbox', 'snoozed', 'scheduled', 'drafts', 'sent', 'archive']
+  const SORTED = ['screener', 'feed', 'papertrail']
+  const MORE = ['spam', 'trash']
 
-  let open = $state(true)
+  let more = $state(getPref('sidebar-more') === 'open')
 
-  const scheduledAfter = $derived(folders.some((f) => f.role === 'snoozed') ? 'snoozed' : 'inbox')
-  const main = $derived(
-    ROLES.map((r) => folders.find((f) => f.role === r)).filter((f): f is FolderRow => !!f),
-  )
-  const other = $derived(
-    folders.filter((f) => !f.role || !ROLES.includes(f.role)).sort((a, b) => a.path.localeCompare(b.path)),
-  )
+  const byRole = (r: string) => folders.find((f) => f.role === r)
+  const top = $derived.by(() => {
+    const out: (FolderRow | 'scheduled')[] = []
+    for (const r of TOP) {
+      if (r === 'scheduled') {
+        if (scheduled.count > 0 || scheduledActive) out.push(r)
+        continue
+      }
+      const f = byRole(r)
+      if (f && (r !== 'snoozed' || f.total > 0 || f.id === active)) out.push(f)
+    }
+    return out
+  })
+  const sorted = $derived(SORTED.flatMap((r) => byRole(r) ?? []).filter((f) => f.role !== 'screener' || f.total > 0 || f.id === active))
+  const rest = $derived([
+    ...MORE.flatMap((r) => byRole(r) ?? []),
+    ...folders.filter((f) => !f.role || ![...TOP, ...SORTED, ...MORE].includes(f.role)).sort((a, b) => a.path.localeCompare(b.path)),
+  ])
+
+  $effect(() => {
+    const a = active
+    untrack(() => {
+      if (a != null && rest.some((f) => f.id === a)) more = true
+    })
+  })
+
+  function toggleMore() {
+    more = !more
+    setPref('sidebar-more', more ? 'open' : 'closed')
+  }
+
   const label = $derived(
     status.state === 'syncing' ? (status.progress ? `syncing ${status.progress.toLocaleString()}` : 'syncing') : status.state,
   )
@@ -60,7 +87,7 @@
       </svg>
       <span class="ws-name">Relay</span>
     </div>
-    <button class="icon" onclick={onCompose} aria-label="Compose" title="Compose (c)"><SquarePen size={18} strokeWidth={1.6} /></button>
+    <button class="compose" onclick={onCompose} aria-label="Compose" title="Compose (c)"><SquarePen size={16} strokeWidth={1.8} /></button>
   </div>
   <ul class="tools">
     <li>
@@ -78,50 +105,37 @@
     </li>
   </ul>
   <ul>
-    {#each main as f (f.id)}
-      {@const Icon = folderIcon(f.role)}
+    {#each top as f (typeof f === 'string' ? f : f.id)}
       <li>
-        <button class="item" class:active={f.id === active} aria-current={f.id === active ? 'page' : undefined} onclick={() => onSelect(f.id)}>
-          <Icon size={18} strokeWidth={1.6} />
-          <span class="name">{folderName(f)}</span>
-          {#if f.role === 'snoozed'}
-            {#if f.total > 0}<span class="count">{f.total}</span>{/if}
-          {:else if f.unread > 0}<span class="count" class:strong={f.role === 'inbox'}>{f.unread}</span>{/if}
-        </button>
-      </li>
-      {#if f.role === scheduledAfter}
-        <li>
+        {#if typeof f === 'string'}
           <button class="item" class:active={scheduledActive} aria-current={scheduledActive ? 'page' : undefined} onclick={onScheduled}>
             <CalendarClock size={18} strokeWidth={1.6} />
             <span class="name">Scheduled</span>
             {#if scheduled.count > 0}<span class="count" class:bad={scheduled.failed}>{scheduled.count}</span>{/if}
           </button>
-        </li>
-      {/if}
+        {:else}
+          {@render row(f)}
+        {/if}
+      </li>
     {/each}
   </ul>
-  {#if other.length}
-    <button class="group" onclick={() => (open = !open)} aria-expanded={open}>
-      <span>Folders</span>
-      <span class="chev">{#if open}<ChevronDown size={14} strokeWidth={1.75} />{:else}<ChevronRight size={14} strokeWidth={1.75} />{/if}</span>
+  {#if sorted.length}
+    <h2 class="group">Sorted for you</h2>
+    <ul>
+      {#each sorted as f (f.id)}
+        <li>{@render row(f)}</li>
+      {/each}
+    </ul>
+  {/if}
+  {#if rest.length}
+    <button class="group toggle" onclick={toggleMore} aria-expanded={more}>
+      <span>More</span>
+      <ChevronRight class="chev" size={14} strokeWidth={1.75} />
     </button>
-    {#if open}
+    {#if more}
       <ul>
-        {#each other as f (f.id)}
-          {@const Icon = folderIcon(null)}
-          <li>
-            <button
-              class="item"
-              class:active={f.id === active}
-              aria-current={f.id === active ? 'page' : undefined}
-              style="padding-left: {8 + 14 * (f.path.split('/').length - 1)}px"
-              onclick={() => onSelect(f.id)}
-            >
-              <Icon size={18} strokeWidth={1.6} />
-              <span class="name">{f.name}</span>
-              {#if f.unread > 0}<span class="count">{f.unread}</span>{/if}
-            </button>
-          </li>
+        {#each rest as f (f.id)}
+          <li>{@render row(f)}</li>
         {/each}
       </ul>
     {/if}
@@ -132,16 +146,31 @@
   </div>
 </nav>
 
+{#snippet row(f: FolderRow)}
+  {@const Icon = folderIcon(f.role)}
+  <button
+    class="item"
+    class:active={f.id === active}
+    aria-current={f.id === active ? 'page' : undefined}
+    style={f.role ? undefined : `padding-left: ${10 + 14 * (f.path.split('/').length - 1)}px`}
+    onclick={() => onSelect(f.id)}
+  >
+    <Icon size={18} strokeWidth={1.6} />
+    <span class="name">{f.role ? folderName(f) : f.name}</span>
+    {#if f.role === 'snoozed'}
+      {#if f.total > 0}<span class="count">{f.total}</span>{/if}
+    {:else if f.unread > 0}<span class="count" class:strong={f.role === 'inbox'}>{f.unread}</span>{/if}
+  </button>
+{/snippet}
+
 <style>
   .side {
-    width: 240px;
+    width: 228px;
     height: 100%;
     display: flex;
     flex-direction: column;
-    gap: 1px;
-    background: var(--sidebar);
-    border-right: 1px solid var(--divider);
-    padding: 6px 8px 8px;
+    gap: 2px;
+    padding: 8px 8px 8px 12px;
     overflow-y: auto;
   }
   .top {
@@ -149,7 +178,7 @@
     align-items: center;
     gap: 4px;
     height: 40px;
-    margin-bottom: 2px;
+    margin-bottom: 4px;
   }
   .ws {
     flex: 1;
@@ -165,7 +194,7 @@
     fill: var(--text);
   }
   .mark path {
-    fill: var(--sidebar);
+    fill: var(--bg);
   }
   .ws-name {
     font-weight: 600;
@@ -174,18 +203,18 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .icon {
+  .compose {
     display: grid;
     place-items: center;
     flex: none;
-    width: 28px;
-    height: 28px;
+    width: 32px;
+    height: 32px;
     border-radius: var(--radius);
-    color: var(--text-2);
+    background: var(--primary);
+    color: var(--on-primary);
   }
-  .icon:hover {
-    background: var(--hover);
-    color: var(--text);
+  .compose:hover {
+    background: color-mix(in srgb, var(--primary) 86%, var(--bg));
   }
   ul {
     list-style: none;
@@ -193,36 +222,36 @@
     padding: 0;
     display: flex;
     flex-direction: column;
-    gap: 1px;
+    gap: 2px;
   }
   .tools {
-    margin-bottom: 10px;
+    margin-bottom: 8px;
   }
   .item,
-  .group {
+  .group.toggle {
     width: 100%;
     display: flex;
     align-items: center;
-    gap: 8px;
-    height: 30px;
-    padding: 0 8px;
+    gap: 10px;
+    height: 32px;
+    padding: 0 10px;
     border-radius: var(--radius);
     text-align: left;
-    color: var(--text-2);
-    font-weight: 500;
+    color: var(--text);
+    font-weight: 400;
     transition: background-color 0.08s;
   }
   .item :global(svg) {
     flex: none;
-    color: var(--text-3);
+    color: var(--text-2);
   }
   .item:hover,
-  .group:hover {
-    background: var(--hover);
+  .group.toggle:hover {
+    background: color-mix(in srgb, var(--active) 55%, transparent);
   }
   .item.active {
-    background: var(--selected);
-    color: var(--text);
+    background: var(--active);
+    font-weight: 500;
   }
   .item.active :global(svg) {
     color: var(--text);
@@ -242,9 +271,9 @@
     white-space: nowrap;
   }
   .count {
-    font-size: 12px;
+    font-size: 13px;
     font-weight: 400;
-    color: var(--text-3);
+    color: var(--text-2);
   }
   .count.strong {
     color: var(--text);
@@ -255,27 +284,34 @@
     font-weight: 600;
   }
   .group {
-    gap: 2px;
-    margin-top: 14px;
-    height: 26px;
-    color: var(--text-3);
+    margin: 16px 0 2px;
+    padding: 0 10px;
     font-size: 12px;
+    font-weight: 400;
+    line-height: 16px;
+    color: var(--text-3);
   }
-  .chev {
-    display: grid;
-    opacity: 0;
-    transition: opacity 0.1s;
+  .group.toggle {
+    height: 24px;
+    gap: 2px;
+    width: auto;
+    align-self: flex-start;
+    padding: 0 10px;
+    border-radius: var(--radius);
+    color: var(--text-3);
   }
-  .group:hover .chev,
-  .group:focus-visible .chev {
-    opacity: 1;
+  .group.toggle :global(.chev) {
+    transition: transform 0.12s;
+  }
+  .group.toggle[aria-expanded='true'] :global(.chev) {
+    transform: rotate(90deg);
   }
   .status {
     margin-top: auto;
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 10px 8px 4px;
+    padding: 10px 10px 4px;
     font-size: 12px;
     color: var(--text-3);
   }
@@ -296,7 +332,7 @@
     background: var(--ok);
   }
   .led.syncing {
-    background: var(--accent);
+    background: var(--text-2);
     animation: pulse 1.2s ease-in-out infinite;
   }
   .led.offline {
@@ -308,9 +344,23 @@
     }
   }
   @media (max-width: 899px) {
-    .item,
-    .group {
-      height: 40px;
+    .side {
+      width: min(320px, 86vw);
+      background: var(--bg);
+      padding: calc(8px + env(safe-area-inset-top)) 12px calc(8px + env(safe-area-inset-bottom));
+    }
+    .compose {
+      width: 44px;
+      height: 44px;
+    }
+    .top {
+      height: 52px;
+    }
+    .item {
+      height: 44px;
+    }
+    .group.toggle {
+      height: 44px;
     }
   }
 </style>

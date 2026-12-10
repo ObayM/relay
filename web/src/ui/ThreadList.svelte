@@ -14,6 +14,9 @@
   const KEEP_CHUNKS = 12
   const HEADER_H = 36
   const OVERSCAN = 10
+  const STACKED_H = 76
+  const LINE_H = 44
+  const WIDE_AT = 560
   const PULL_AT = 56
   const FAB_ROOM = 16
   const PULL_MAX = 80
@@ -32,7 +35,7 @@
     folder,
     folderRole,
     openId,
-    compact,
+    touch,
     me,
     seed,
     empty,
@@ -43,7 +46,7 @@
     folder: number | null
     folderRole: string | null
     openId: number | null
-    compact: boolean
+    touch: boolean
     me: string
     seed: ThreadRow[] | null
     empty: string
@@ -55,6 +58,7 @@
   let viewport: HTMLDivElement
   let scrollTop = $state(0)
   let height = $state(600)
+  let width = $state(0)
   let now = $state(Date.now())
   let live = $state(false)
   let groups = $state.raw<Group[]>([])
@@ -69,12 +73,13 @@
   let refreshing = $state(false)
   let pullFrom: number | null = null
 
-  const rowH = $derived(compact ? 68 : 40)
+  const stacked = $derived(touch || width < WIDE_AT)
+  const rowH = $derived(stacked ? STACKED_H : LINE_H)
   const laid = $derived(layout(groups, rowH))
   const total = $derived(groups.reduce((n, g) => n + g.count, 0))
   const totalH = $derived(laid.length ? laid[laid.length - 1].top + HEADER_H + laid[laid.length - 1].count * rowH : 0)
 
-  type Item = { kind: 'h'; key: string; top: number; label: string } | { kind: 'r'; key: string; top: number; index: number }
+  type Item = { kind: 'h'; key: string; top: number; label: string } | { kind: 'r'; key: string; top: number; index: number; first: boolean }
 
   const items = $derived.by(() => {
     const out: Item[] = []
@@ -93,7 +98,7 @@
       const body = g.top + HEADER_H
       const first = Math.max(0, Math.floor((from - body) / rowH))
       const last = Math.min(g.count, Math.ceil((to - body) / rowH))
-      for (let i = first; i < last; i++) out.push({ kind: 'r', key: `r${g.start + i}`, top: body + i * rowH, index: g.start + i })
+      for (let i = first; i < last; i++) out.push({ kind: 'r', key: `r${g.start + i}`, top: body + i * rowH, index: g.start + i, first: i === 0 })
     }
     return out
   })
@@ -231,7 +236,10 @@
   )
 
   $effect(() => {
-    const ro = new ResizeObserver(() => (height = viewport.clientHeight))
+    const ro = new ResizeObserver(() => {
+      height = viewport.clientHeight
+      if (viewport.clientWidth) width = viewport.clientWidth
+    })
     ro.observe(viewport)
     return () => ro.disconnect()
   })
@@ -416,7 +424,7 @@
   }
 
   function pullStart(e: TouchEvent) {
-    pullFrom = compact && !refreshing && viewport.scrollTop <= 0 && e.touches.length === 1 ? e.touches[0].clientY : null
+    pullFrom = touch && !refreshing && viewport.scrollTop <= 0 && e.touches.length === 1 ? e.touches[0].clientY : null
   }
 
   function pullMove(e: TouchEvent) {
@@ -470,7 +478,7 @@
       <RefreshCw size={18} strokeWidth={1.5} style="transform: rotate({pull * 4}deg); opacity: {Math.min(1, pull / PULL_AT)}" />
     </div>
   {/if}
-  <div class="spacer" style="height: {totalH + (compact ? FAB_ROOM : 0)}px">
+  <div class="spacer" style="height: {totalH + (touch ? FAB_ROOM : 0)}px">
     {#each items as it (it.key)}
       {#if it.kind === 'h'}
         <div class="hdr" style="transform: translateY({it.top}px); height: {HEADER_H}px">{it.label}</div>
@@ -480,7 +488,9 @@
           wake={folderRole === 'snoozed'}
           top={it.top}
           height={rowH}
-          {compact}
+          {touch}
+          {stacked}
+          first={it.first}
           {me}
           {now}
           selected={it.index === cursor}
@@ -488,7 +498,7 @@
           selecting={selected.size > 0}
           onclick={() => {
             cursor = it.index
-            if (compact && selected.size) toggleSelect()
+            if (touch && selected.size) toggleSelect()
             else void openAt(it.index)
           }}
           onprefetch={(id) => void store.prefetchThreads([id])}
@@ -531,13 +541,12 @@
     top: 0;
     left: 0;
     right: 0;
-    padding: 0 20px 8px;
+    padding: 0 16px 8px;
     display: flex;
     align-items: flex-end;
     font-size: 12px;
     line-height: 16px;
-    font-weight: 500;
-    color: var(--text-2);
+    color: var(--text-3);
     will-change: transform;
   }
   .pull {
@@ -570,8 +579,5 @@
     place-items: center;
     color: var(--text-3);
     pointer-events: none;
-  }
-  :global(.narrow) .hdr {
-    padding-left: 16px;
   }
 </style>

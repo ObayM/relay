@@ -45,10 +45,18 @@ async function register() {
   })
 }
 
+/** Without this Chrome wipes the local mail, the app cache, the service worker and its push subscription whenever the disk runs low. */
+export function keepStorage() {
+  void navigator.storage?.persist?.().catch(() => {})
+}
+
 /** Registers the service worker once the page has painted, so it never competes with the first frame. */
 export function registerServiceWorker() {
   if (!import.meta.env.PROD || !('serviceWorker' in navigator)) return
-  const go = () => void register().catch((e) => console.warn('relay: service worker failed', e))
+  const go = () => {
+    keepStorage()
+    void register().catch((e) => console.warn('relay: service worker failed', e))
+  }
   const later = () => setTimeout(go, 1000)
   if (document.readyState === 'complete') later()
   else addEventListener('load', later, { once: true })

@@ -160,7 +160,6 @@
     display: flex;
     flex-direction: column;
     background: rgb(12 12 14 / 0.96);
-    backdrop-filter: blur(8px);
     color: #f2f2f3;
     outline: none;
     animation: fade-in 0.14s var(--ease);

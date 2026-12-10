@@ -205,11 +205,12 @@
 
 <style>
   .line {
-    width: 100%;
+    width: calc(100% + 16px);
+    margin: 0 -8px;
     display: flex;
     align-items: center;
     gap: 12px;
-    padding: 8px 12px 8px 16px;
+    padding: 8px;
     text-align: left;
     border-radius: var(--radius);
     color: var(--text-2);
@@ -246,20 +247,20 @@
   }
   .msg {
     position: relative;
-    padding: 8px 12px 20px;
+    padding: 8px 0 20px;
   }
   .actions {
     position: absolute;
-    top: 6px;
-    right: 8px;
+    top: 8px;
+    right: 0;
     z-index: 1;
     display: flex;
   }
   .actions button {
     display: grid;
     place-items: center;
-    width: 28px;
-    height: 28px;
+    width: 32px;
+    height: 32px;
     border-radius: var(--radius);
     color: var(--text-2);
   }
@@ -275,19 +276,19 @@
   }
   .actions .unsub {
     width: auto;
-    height: 26px;
-    margin: 1px 8px 0 0;
-    padding: 0 10px;
+    height: 32px;
+    margin: 0 8px 0 0;
+    padding: 0 12px;
     border-radius: var(--radius);
     box-shadow: inset 0 0 0 1px var(--control);
-    font-size: 12px;
+    font-size: 13px;
     font-weight: 500;
   }
   .unsub.phone {
     display: none;
   }
   .head.wide {
-    padding-right: 210px;
+    padding-right: 240px;
   }
   @media (max-width: 899px) {
     .actions .unsub {
@@ -314,12 +315,17 @@
     height: 24px;
     font-size: 11px;
   }
+  .head .avatar {
+    width: 36px;
+    height: 36px;
+    font-size: 13px;
+  }
   .head {
     width: 100%;
     display: flex;
     align-items: center;
     gap: 12px;
-    padding: 10px 104px 10px 0;
+    padding: 8px 136px 8px 0;
     text-align: left;
   }
   .meta {
@@ -367,7 +373,7 @@
     margin-right: 8px;
   }
   .content {
-    padding-left: 44px;
+    padding-left: 48px;
   }
   @media (max-width: 899px) {
     .head {
@@ -417,7 +423,7 @@
   }
   .digits {
     color: var(--text);
-    font: 600 17px/1 ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+    font: 600 16px/1 ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
     letter-spacing: 0.08em;
   }
   .copy {
