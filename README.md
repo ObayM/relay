@@ -10,99 +10,87 @@
 
 <br />
 
-Relay is a single-user email client you run on your own server in front of your existing mailbox (IMAP + SMTP). It gives you an offline-first web app and a terminal CLI without handing your mail over to a hosted client.
+Relay is a single-user email client you run on your own server in front of your existing mailbox. It's for anyone who wants an offline-ready web app and a terminal CLI without handing their mail login to a hosted client.
 
-Built and tested against Purelymail. Any IMAP server with `QRESYNC` and `COMPRESS=DEFLATE` over IMAPS (port 993) and SMTP submission on 587 with STARTTLS should work. Gmail and Outlook won't work because neither supports `QRESYNC`.
+It's built and tested on Purelymail. Any mail provider with IMAP over port 993 (supporting `QRESYNC` for incremental sync and `COMPRESS=DEFLATE` for compression) and SMTP submission on port 587 with STARTTLS should work. Gmail and Outlook won't work because neither supports `QRESYNC`.
 
 ## Features
 
-- **Offline-first PWA**: keeps a local SQLite copy in the browser (`sqlite-wasm`), so it opens right away and works offline (multiple tabs share one DB). Keyboard shortcuts everywhere, plus a command palette.
-- **Search operators**: filter with `from:`, `to:`, `subject:`, `has:attachment`, `is:unread`, `in:`, `newer_than:30d`, `before:`, and more.
-- **Send timing & follow-ups**: 3s undo send, send later with a Scheduled view, snooze, and follow-up reminders ("remind me if nobody replies in 3d").
-- **Inbox sorting**: first-time senders wait in New senders until you let them in, newsletters and receipts get their own folders, plus your own rules.
-- **Web push notifications**: new Inbox mail pings you once sorting is done (so newsletters and receipts stay quiet), you can mute anyone noisy, and you get alerts for due follow-ups and failed sends.
-- **One-click unsubscribe**: native RFC 8058 support when a mailing list offers it.
-- **Identities & contacts**: multiple aliases with signatures, plus contacts autocomplete.
-- **Previews & image proxy**: inline image and PDF previews, with remote images loaded through your server so senders can't track you.
-- **Hooks, tokens & mailto**: trigger a script or webhook when mail arrives, is sent, fails, a follow-up is due, or a snooze wakes (`deploy/hooks.example.toml`), create scoped API tokens (`read`, `write`, `send`), and register Relay as your system `mailto:` handler (installable PWA, plus a Linux `.desktop` helper in `deploy/desktop`).
+The web app is an installable PWA that keeps a local copy of your mail in the browser (shared across open tabs), so it opens right away and works offline. Keyboard shortcuts and a command palette cover most actions. Images and PDFs preview inline, and remote images load through your own server so senders can't track opens.
+
+Relay sorts incoming mail before notifying you. First-time senders wait in New senders until you let them in, newsletters and receipts go to their own folders, and you can add your own rules. Web push alerts only fire for mail that lands in your inbox (plus due follow-ups and failed sends), and you can mute noisy senders. Mailing lists that support one-click unsubscribe get a button right in the reader.
+
+Sending has a 3-second undo window (configurable in Settings), send later with a Scheduled view, and follow-up reminders ("remind me if nobody replies in 3d"). Snooze hides a conversation until you want it back. Multiple sending identities with their own signatures, contacts autocomplete, and system `mailto:` handling (with a Linux `.desktop` helper in `deploy/desktop`) are built in.
+
+Search supports filters like `from:`, `to:`, `subject:`, `has:attachment`, `is:unread`, `in:`, `newer_than:30d`, and `before:`. For automation, hooks (`deploy/hooks.example.toml`) can run a local command or call a webhook when mail arrives, goes out, fails, wakes from snooze, or hits a follow-up. Scoped API tokens (`read`, `write`, `send`) give scripts and tools limited access, and OpenAPI docs live at `/api/docs` on your instance.
 
 ## The CLI
 
-`relay` is a Rust CLI for working with your mail from the terminal, scripts, and AI agents. It's also baked into the Docker image so hooks can call it directly.
+`relay` lets you read, search, triage, and send mail from the terminal, scripts, or agents. It's also built into the Docker image so hooks can call it directly.
 
-Create an API token in the web app (command palette -> API tokens), then log in and paste it:
+Prebuilt binaries for Linux (x86_64 and ARM64) and macOS are on the [Releases](https://github.com/ObayM/relay/releases) page. Download the tarball for your platform, extract it, and put `relay` on your `PATH`:
+
+```sh
+tar -xzf relay-*.tar.gz
+sudo mv relay /usr/local/bin/
+```
+
+Create an API token in the web app (Settings or the command palette, under API tokens), then log in and paste it:
 
 ```sh
 relay login --url https://mail.example.com
 ```
 
-The token goes into your system keyring via `secret-tool` when available (otherwise `~/.config/relay/token`). You can also set `RELAY_URL` and `RELAY_TOKEN` in the environment instead.
+The token goes into your desktop keyring via `secret-tool` when available, or `~/.config/relay/token` otherwise. You can set `RELAY_URL` and `RELAY_TOKEN` in the environment instead.
 
 ```sh
-# list inbox (or pass a folder), read a conversation (ID) or one message (mID)
+# list inbox or another folder, read a conversation (ID) or message (mID)
 relay ls
 relay ls Sent --unread
 relay read 42
 relay read m128 --raw
 
-# search with the app's operators
+# search with the same filters as the web app
 relay search 'from:stripe newer_than:30d'
 
-# send, reply, forward (body comes from stdin)
+# send or reply (body comes from stdin)
 printf "Shipping this afternoon.\n" | relay send \
   --to alice@example.com --subject "Release" --md \
   --at "tomorrow 9am" --follow-up 3d
-
 echo "Sounds good." | relay reply 42 --all
-relay forward 42 --to bob@example.com
 
-# triage and attachments
+# triage, attachments, and live stream
 relay archive 42 43
-relay mv 44 Receipts
 relay snooze 45 "mon 8am"
 relay att 42 -o ./downloads
-
-# outbox, folders, contacts, hooks, and live stream
-relay outbox
-relay outbox cancel <id>
-relay outbox send-now <id>
-relay folders
-relay contacts alice
-relay hooks
-relay hooks runs
-relay hooks test invoices-to-telegram m128
 relay watch --json
 ```
 
-The other triage commands work like `archive`: `trash`, `spam`, `star`, `unstar`, `mark-read`, and `unread` (all take one or more IDs). Most read/list commands accept `--json`, `send`/`reply`/`forward` also accept `--html` and `--attach FILE`, and `relay watch` prints new mail as it arrives (one line or JSON object each).
+Other commands include `forward`, `mv`, `trash`, `spam`, `star`, `unstar`, `mark-read`, `unread`, `outbox` (`cancel`, `send-now`), `folders`, `contacts`, and `hooks` (`runs`, `test`). Most list and read commands accept `--json`, and `send`, `reply`, and `forward` also take `--html` and `--attach FILE`.
 
-Exit codes are predictable for scripts: `1` error, `2` not found, `3` auth.
-
-## How it works
-
-- `relayd` (Rust): syncs your mailbox into SQLite on the server, sends mail, runs the scheduler, and serves the web app, REST API, and WebSocket sync feed. OpenAPI docs live at `/api/docs` on your instance.
-- Web app (Svelte 5 PWA): keeps its own SQLite copy in the browser (`sqlite-wasm`), so it opens right away and works offline across tabs.
-- `relay` (Rust CLI): talks to the same REST API with a bearer token.
+Exit codes for scripts: `0` success, `1` error, `2` not found, `3` auth failure.
 
 ## Self-hosting
+
+The server (`relayd`) syncs your mailbox into SQLite, sends mail, runs scheduled jobs, and serves the web app and API.
 
 1. Copy the env template and set `MAIL_USER` and `MAIL_PASSWORD` (your mailbox login):
    ```sh
    cp .env.example .env
    ```
-2. Copy the server config and set `owner`, `public_url`, and your IMAP/SMTP hosts (plus `timezone` if you don't want UTC):
+2. Copy the server config and set `owner`, `public_url`, and your IMAP and SMTP hosts (plus `timezone` if you don't want UTC):
    ```sh
    mkdir config && cp deploy/relay.example.toml config/relay.toml
    ```
-3. Build and start it:
+3. Build and start the container:
    ```sh
    docker compose up -d --build
    ```
    `relayd` listens on `127.0.0.1:8110`.
-4. Put it behind your reverse proxy with forward auth. There's a working Caddy + Authelia setup in `deploy/Caddyfile.snippet` and `deploy/authelia.snippet.yml`.
+4. Put it behind a reverse proxy with forward auth. Working Caddy and Authelia configs are in `deploy/Caddyfile.snippet` and `deploy/authelia.snippet.yml`.
 
 > [!WARNING]
-> Relay has no login screen of its own. Browser requests are trusted when the proxy's `Remote-User` header matches `owner`, and the CLI/scripts use bearer tokens. Never expose `relayd`'s port directly to the internet, only through your proxy, which must strip any client-sent `Remote-User` header (the Caddy snippet does).
+> Relay has no login of its own. It trusts browser requests when the proxy's `Remote-User` header matches `owner`, while the CLI uses bearer tokens. Never expose `relayd`'s port directly to the internet. Keep it behind your auth proxy, and make sure the proxy strips any client-sent `Remote-User` header (the Caddy snippet does this).
 
 ## Development
 
@@ -122,7 +110,7 @@ cargo test --workspace
 cd web && npm ci && npm test
 ```
 
-`npm run dev` in `web/` starts Vite and proxies `/api` to a `relayd` on `127.0.0.1:8110`.
+`npm run dev` in `web/` starts Vite and proxies `/api` to `relayd` on `127.0.0.1:8110`.
 
 ## License
 
