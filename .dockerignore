@@ -5,7 +5,6 @@ target
 data
 config
 hooks
-out
 web/node_modules
 web/dist
 .taste-skill

@@ -29,8 +29,8 @@ impl Default for Server {
     fn default() -> Self {
         Self {
             listen: "0.0.0.0:8080".parse().unwrap(),
-            public_url: "https://mail.obayy.dev".into(),
-            owner: "obayy".into(),
+            public_url: String::new(),
+            owner: String::new(),
             web_dir: "/app/web".into(),
         }
     }
@@ -50,7 +50,7 @@ pub struct Imap {
 impl Default for Imap {
     fn default() -> Self {
         Self {
-            host: "imap.purelymail.com".into(),
+            host: String::new(),
             port: 993,
             compress: true,
             poll_secs: 120,
@@ -70,7 +70,7 @@ pub struct Smtp {
 impl Default for Smtp {
     fn default() -> Self {
         Self {
-            host: "smtp.purelymail.com".into(),
+            host: String::new(),
             port: 587,
         }
     }
@@ -105,7 +105,7 @@ impl Default for Send {
     fn default() -> Self {
         Self {
             undo_seconds: 3,
-            timezone: "Africa/Cairo".into(),
+            timezone: "UTC".into(),
         }
     }
 }
@@ -142,9 +142,17 @@ impl Config {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Config::default(),
             Err(e) => return Err(e).with_context(|| format!("reading {path}")),
         };
+        for (key, v) in [
+            ("server.owner", &cfg.server.owner),
+            ("server.public_url", &cfg.server.public_url),
+            ("imap.host", &cfg.imap.host),
+            ("smtp.host", &cfg.smtp.host),
+        ] {
+            anyhow::ensure!(!v.trim().is_empty(), "{key} must be set in {path}");
+        }
         cfg.account = Account {
-            user: std::env::var("PURELYMAIL_USER").context("PURELYMAIL_USER not set")?,
-            password: std::env::var("PURELYMAIL_PASSWORD").context("PURELYMAIL_PASSWORD not set")?,
+            user: std::env::var("MAIL_USER").context("MAIL_USER not set")?,
+            password: std::env::var("MAIL_PASSWORD").context("MAIL_PASSWORD not set")?,
         };
         Ok(cfg)
     }

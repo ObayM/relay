@@ -1,4 +1,4 @@
-# Copy to /root/relay/config/hooks.toml. It's re-read on change; a broken file keeps the last good rules (see the logs).
+# Copy to config/hooks.toml. It's re-read on change; a broken file keeps the last good rules (see the logs).
 #
 # Events: message.received (live mail only, never backfill), message.sent, send_failed, followup_due, snooze_woke.
 # Match fields, all optional and ANDed: folder (path or role), from, to (globs, to also checks Cc), subject (regex),

@@ -27,8 +27,6 @@ pub fn exit_code(e: &anyhow::Error) -> i32 {
     }
 }
 
-const DEFAULT_URL: &str = "https://mail.obayy.dev";
-
 fn dir() -> Result<PathBuf> {
     let base = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")));
     Ok(base.context("no HOME")?.join("relay"))
@@ -44,7 +42,7 @@ pub fn url() -> Result<String> {
         .filter_map(|l| l.split_once('='))
         .find(|(k, _)| k.trim() == "url")
         .map(|(_, v)| v.trim().trim_matches('"').to_string())
-        .unwrap_or_else(|| DEFAULT_URL.into());
+        .context("no server URL yet: run `relay login --url URL` or set RELAY_URL")?;
     Ok(url.trim_end_matches('/').to_string())
 }
 

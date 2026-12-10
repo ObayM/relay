@@ -209,7 +209,7 @@
               <span class="avatar" style="--h: {avatarHue(me)}">{initials(null, me || '?')}</span>
               <span class="who-text">
                 <span class="who-addr">{me || 'Not loaded yet'}</span>
-                <span class="set-desc">Your Purelymail mailbox, through this Relay server</span>
+                <span class="set-desc">Your mailbox, through this Relay server</span>
               </span>
             </div>
             <h4 class="set-h">This device</h4>

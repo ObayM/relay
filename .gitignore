@@ -1,10 +1,10 @@
 /target
 .env
 .env.*
+!.env.example
 /data
 /config
 /hooks
-/out
 node_modules
 /web/dist
 .taste-skill/

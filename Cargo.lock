@@ -835,18 +835,6 @@ dependencies = [
 
 [[package]]
 name = "hashify"
-version = "0.2.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dd1246c0e5493286aeb2dde35b1f4eb9c4ce00e628641210a5e553fc001a1f26"
-dependencies = [
- "indexmap",
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
-name = "hashify"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "04a037b1848eada162d6534c206770180e6bfc0eaa97292250c3e7179d8b1f73"
@@ -1357,21 +1345,12 @@ dependencies = [
 
 [[package]]
 name = "mail-parser"
-version = "0.11.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4ec00bda90c6e645a54506c630c2820cd6b1890cfd2b0a169b50f74b2b8c7c86"
-dependencies = [
- "hashify 0.2.9",
-]
-
-[[package]]
-name = "mail-parser"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3d4ea9311ef3ca6189aa85c5f984bd47b2f12079bcabae28917d900ab26c9ecc"
 dependencies = [
  "encodify",
- "hashify 0.3.2",
+ "hashify",
  "memchr",
  "simdutf8",
 ]
@@ -1869,26 +1848,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "relay-spike"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "async-imap",
- "base64 0.22.1",
- "clap",
- "flate2",
- "jiff",
- "mail-parser 0.11.9",
- "rustls",
- "serde",
- "serde_json",
- "tokio",
- "tokio-rustls",
- "webpki-roots",
- "zstd 0.13.4",
-]
-
-[[package]]
 name = "relayd"
 version = "0.1.0"
 dependencies = [
@@ -1904,7 +1863,7 @@ dependencies = [
  "html2text",
  "jiff",
  "mail-builder",
- "mail-parser 1.0.1",
+ "mail-parser",
  "regex",
  "relay-proto",
  "reqwest",
@@ -1924,7 +1883,7 @@ dependencies = [
  "utoipa",
  "utoipa-axum",
  "webpki-roots",
- "zstd 0.14.3",
+ "zstd",
 ]
 
 [[package]]
@@ -3323,29 +3282,11 @@ checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 
 [[package]]
 name = "zstd"
-version = "0.13.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cdb02c3132d251ab1606e9fc913a7da6c6ed08cc263df15edf082e1dc497d157"
-dependencies = [
- "zstd-safe 7.4.0",
-]
-
-[[package]]
-name = "zstd"
 version = "0.14.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "db3ae9bf90af6e40197bef767eeefc46ad6397420fe873830bd85e5fbbfb3c70"
 dependencies = [
- "zstd-safe 8.2.0",
-]
-
-[[package]]
-name = "zstd-safe"
-version = "7.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1c8ea04668f5de8d8d51051714ba560c9536519cadcdb8829bba4fe2ad159b03"
-dependencies = [
- "zstd-sys",
+ "zstd-safe",
 ]
 
 [[package]]

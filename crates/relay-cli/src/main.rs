@@ -511,7 +511,10 @@ fn act(api: &Api, op: &str, t: &Targets, extra: ActionArgs) -> Result<()> {
 
 fn run(cmd: Cmd) -> Result<()> {
     if let Cmd::Login { url } = &cmd {
-        let url = url.clone().unwrap_or_else(|| api::url().unwrap_or_else(|_| "https://mail.obayy.dev".into())).trim_end_matches('/').to_string();
+        let url = match url {
+            Some(u) => u.trim_end_matches('/').to_string(),
+            None => api::url()?,
+        };
         eprint!("Paste an API token for {url} (palette → API tokens): ");
         std::io::stderr().flush()?;
         let mut token = String::new();

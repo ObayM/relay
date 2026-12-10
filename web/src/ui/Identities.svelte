@@ -82,7 +82,7 @@
             </label>
             <label>
               <span>Address</span>
-              <input class="textfield" bind:this={addrInput} bind:value={form.addr} type="email" required placeholder="you@obayy.dev" />
+              <input class="textfield" bind:this={addrInput} bind:value={form.addr} type="email" required placeholder="you@example.com" />
             </label>
           </div>
           <div class="field">

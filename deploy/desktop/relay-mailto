@@ -3,8 +3,9 @@
 #   install -Dm755 relay-mailto ~/.local/bin/relay-mailto
 #   install -Dm644 relay-mailto.desktop ~/.local/share/applications/relay-mailto.desktop
 #   xdg-mime default relay-mailto.desktop x-scheme-handler/mailto
+# Set origin below to your Relay URL (or export RELAY_ORIGIN).
 set -eu
-origin=${RELAY_ORIGIN:-https://mail.obayy.dev}
+origin=${RELAY_ORIGIN:-https://mail.example.com}
 chrome=${RELAY_CHROME:-google-chrome-stable}
 link=$(python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "${1:-mailto:}")
 url="$origin/compose?mailto=$link"

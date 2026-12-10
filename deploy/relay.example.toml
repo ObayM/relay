@@ -1,0 +1,30 @@
+# Copy to config/relay.toml. Everything not marked required has the default shown.
+
+[server]
+owner = "you"                            # required: the username your auth proxy sends in Remote-User
+public_url = "https://mail.example.com"  # required: where you open Relay
+# listen = "0.0.0.0:8080"
+# web_dir = "/app/web"
+
+[imap]
+host = "imap.example.com"                # required, IMAPS with QRESYNC and COMPRESS=DEFLATE
+# port = 993
+# poll_secs = 120
+# poll_active_secs = 15
+# idle_restart_mins = 25
+
+[smtp]
+host = "smtp.example.com"                # required, submission with STARTTLS
+# port = 587
+
+[send]
+# undo_seconds = 3
+# timezone = "UTC"                       # for send later, snooze and search dates
+
+# [storage]
+# data_dir = "/data"
+# attachment_cache_mb = 1024
+# image_cache_mb = 200
+
+# [push]
+# vip_auto = true                        # hooks matching vip = true also count anyone you have sent mail to
